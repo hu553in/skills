@@ -8,8 +8,8 @@ Personal reusable agent skills.
 ## Code review
 
 - [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which a council of
-  reviewer models from different families reviews each round and one lead decides and fixes, until
-  two consecutive clean rounds.
+  different reviewer models reviews each round and the agent you prompt leads, deciding and fixing
+  until two consecutive clean rounds.
 
 ## Repository hygiene
 

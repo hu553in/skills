@@ -1,9 +1,9 @@
 ---
 name: council-review-loop
 description:
-  Review a change in a loop of rounds, where a council of reviewer models from different families
-  reviews independently and one lead verifies, decides, and fixes, until two consecutive clean
-  rounds. Use when running, briefing, triaging, or stopping a council review loop.
+  Review a change in a loop of rounds, where a council of different reviewer models reviews
+  independently and one lead verifies, decides, and fixes, until two consecutive clean rounds. Use
+  when running, briefing, triaging, or stopping a council review loop.
 ---
 
 # Council review loop
@@ -25,10 +25,11 @@ description:
 
 - Reviewers only review: read-only, no file or index changes, no builds, end-to-end runs, or full
   test suites. Targeted tests, type checks, and in-memory probes are allowed.
-- Reviewers come from at least two different model families and work independently: no reviewer sees
-  another's findings from the same round. Agreement between them is then a strong signal.
+- Reviewers are at least two different models and work independently: no reviewer sees another's
+  findings from the same round. Agreement between them is then a strong signal.
 - Reviewers report every finding, rare cases included, each with their own estimate.
-- The lead verifies every finding, decides every finding, and makes the fixes.
+- The lead is the agent the owner prompts. It runs the loop, verifies and decides every finding, and
+  makes the fixes.
 - Use review skills installed on the host for the parts of the change they cover, such as security,
   accessibility, UI, or performance, and name the relevant ones in the reviewers' brief.
 - Each round's brief lists the decided items with their reasons. A decided item is raised again only
