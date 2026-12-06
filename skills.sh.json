@@ -3,6 +3,11 @@
   "notGrouped": "bottom",
   "groupings": [
     {
+      "title": "Code review",
+      "description": "Review changes in council rounds and decide what to fix.",
+      "skills": ["council-review-loop"]
+    },
+    {
       "title": "Repository hygiene",
       "description": "Organize and maintain repositories and development workflows.",
       "skills": ["repo-fleet-standardization"]

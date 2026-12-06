@@ -1,0 +1,5 @@
+interface:
+  display_name: 'Council review loop'
+  short_description: 'Council review until two clean rounds'
+  default_prompt:
+    'Use $council-review-loop to review this change in council rounds until two clean rounds.'

@@ -5,6 +5,12 @@
 
 Personal reusable agent skills.
 
+## Code review
+
+- [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which a council of
+  reviewer models from different families reviews each round and one lead decides and fixes, until
+  two consecutive clean rounds.
+
 ## Repository hygiene
 
 - [`repo-fleet-standardization`](repo-fleet-standardization/SKILL.md): read-only audits and cleanup
@@ -41,6 +47,7 @@ bunx skills add hu553in/skills
 Then invoke a skill by name when the workflow applies:
 
 ```text
+Use $council-review-loop to review this change in council rounds until two clean rounds, reporting every skipped finding and accepted trade-off.
 Use $repo-fleet-standardization to standardize docs, tooling configs, dependency automation, and GitHub metadata across related repositories without touching application code or staging/committing unrequested changes.
 Use $poke-talking to follow its communication and workflow rules.
 Use $shkya to answer this request in Russian with context-appropriate ШКЯ phrasing, preserving the full meaning.
