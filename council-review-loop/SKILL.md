@@ -123,6 +123,11 @@ description:
   restarts the count.
 - When the same kind of finding keeps coming, the change has too much surface. Propose cutting it
   instead of adding guards.
+- If the lead fixed anything after the last clean round, that round did not see it. Before the full
+  gate, two reviewers of different models, working independently, check only those fixes and what
+  they touch. This check is not a round. Its cosmetic and minor findings go to the owner's report
+  unfixed, so the loop can end. Any other finding the decision rule says to fix restarts the count
+  of clean rounds.
 
 ## Verification
 
