@@ -19,7 +19,8 @@ description:
   tests, and generated wiring. Trace data and state across modules, background work, and trust
   boundaries.
 - A round counts only when every reviewer covered the same content and named any gaps. If the owner
-  changes the content mid-round, start the round again.
+  changes the content mid-round, start the round again; staging or unstaging alone is not a content
+  change.
 
 ## Roles
 
@@ -29,7 +30,8 @@ description:
   findings from the same round. Agreement between them is then a strong signal.
 - Reviewers report every finding, rare cases included, each with their own estimate.
 - The lead is the agent the owner prompts. It runs the loop, verifies and decides every finding, and
-  makes the fixes.
+  makes the fixes. Asking for the loop authorizes these fixes within the scope; a request only to
+  brief, triage, or stop it does not.
 - Use review skills installed on the host for the parts of the change they cover, such as security,
   accessibility, UI, or performance, and name the relevant ones in the reviewers' brief.
 - Each round's brief lists the decided items with their reasons. A decided item is raised again only
@@ -106,7 +108,7 @@ description:
 - Before a fix, read the tests and comments that guard the behavior being changed.
 - After a fix, run the tests that cover the changed behavior in every module that uses it, not only
   the nearest one.
-- If a fix turns out wrong, revert it instead of patching around it.
+- If a fix turns out wrong, undo it by hand instead of patching around it.
 - Remove obsolete paths instead of adding compatibility layers, unless supported persisted data, a
   public contract, a staged rollout, or an explicit requirement needs them.
 - Outside the change and what it touches, report instead of fixing.

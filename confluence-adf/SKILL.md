@@ -37,12 +37,12 @@ data.
    saved snapshot. Keep `base.json` unchanged for conflict detection and recovery.
 2. Load `base.json["adf"]`, change only the requested nodes, and save the complete ADF document as
    `new.json`. Preserve unknown nodes and attributes rather than normalizing or recreating them.
-   Before publication, compare the actual changed paths and assert that unaffected content is equal
-   to the baseline. Read [ADF editing details](references/adf-editing.md) when adding content
-   written in Markdown or another markup format, or when changing mentions, cards, dates, tables,
-   macros, or text with comment annotations.
-3. Review the resulting diff against the request. For a proposal, return the proposed change here.
-   For an authorized publication, continue through verification.
+   Read [ADF editing details](references/adf-editing.md) when adding content written in Markdown or
+   another markup format, or when changing mentions, cards, dates, tables, macros, or text with
+   comment annotations.
+3. Run `diff base.json new.json` and review the changed paths and any removed annotation IDs against
+   the request. For a proposal, return the proposed change here. For an authorized publication,
+   continue through verification.
 
 ## Publish and verify
 
@@ -63,11 +63,10 @@ data.
    text. Report when UI checks are unavailable.
 
 On a timeout or failed post-write check, read the page before retrying. Publication may already have
-succeeded. Report the mismatch and retain the baseline, even when the local comparison in
-[helper usage](references/helper-usage.md) attributes it to page-link titles dropped from only some
-links; do not automatically restore an old body or rewrite properties over newer work. Page history
-can restore a prior body when authorized, but page appearance is a separate property and needs its
-own recovery check.
+succeeded. Report the mismatch and retain the baseline, even when `verify` attributes it to
+page-link titles dropped from only some links; do not automatically restore an old body or rewrite
+properties over newer work. Page history can restore a prior body when authorized, but page
+appearance is a separate property and needs its own recovery check.
 
 Finish with the page link, saved version, requested changes, actual verification results, and any
 remaining mismatch. Do not claim comments or rendered content were verified from counts alone.

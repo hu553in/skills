@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import difflib
 import http.client
 import json
 import os
@@ -255,6 +256,109 @@ def without_page_link_titles(value):
     return transform_adf(value, change)
 
 
+# Path of a link mark's href inside differences() output.
+LINK_HREF_PATH = re.compile(r"/marks/[0-9]+/attrs/href\Z")
+MARKS_PATH = re.compile(r"/marks(?:/| |\Z)")
+INLINE_COMMENT_STATUSES = ("open", "reopened", "resolved", "dangling")
+
+
+def _format_range(start, end):
+    return str(start) if end - start == 1 else f"{start}..{end - 1}"
+
+
+def diff_paths(left, right):
+    """Detailed changed paths for offline pre-publish review.
+
+    Aligns lists with SequenceMatcher so insertions, deletions, or moves do not hide edits
+    elsewhere in the list.
+    """
+    left_text, right_text = canonical(left), canonical(right)
+    if left_text == right_text:
+        return []
+    found = []
+    missing = object()
+
+    def visit(a, b, path):
+        opaque = path.endswith("/attrs/parameters")
+        if not opaque and isinstance(a, dict) and isinstance(b, dict):
+            for key in sorted(set(a) | set(b)):
+                segment = json.dumps(key.replace("~", "~0").replace("/", "~1"))[1:-1]
+                visit(a.get(key, missing), b.get(key, missing), f"{path}/{segment}")
+        elif not opaque and isinstance(a, list) and isinstance(b, list):
+            left_keys = [
+                json.dumps(item, ensure_ascii=False, sort_keys=True) for item in a
+            ]
+            right_keys = [
+                json.dumps(item, ensure_ascii=False, sort_keys=True) for item in b
+            ]
+            matcher = difflib.SequenceMatcher(
+                None, left_keys, right_keys, autojunk=False
+            )
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                if tag == "equal":
+                    continue
+                if tag == "insert":
+                    found.append(
+                        f"{path or '/'} (inserted new[{_format_range(j1, j2)}])"
+                    )
+                elif tag == "delete":
+                    found.append(
+                        f"{path or '/'} (deleted base[{_format_range(i1, i2)}])"
+                    )
+                elif i2 - i1 == j2 - j1:
+                    for offset in range(i2 - i1):
+                        b_idx, n_idx = i1 + offset, j1 + offset
+                        seg = str(b_idx) if b_idx == n_idx else f"{b_idx}->{n_idx}"
+                        visit(a[b_idx], b[n_idx], f"{path}/{seg}")
+                else:
+                    found.append(
+                        f"{path or '/'} (replaced base[{_format_range(i1, i2)}] "
+                        f"-> new[{_format_range(j1, j2)}])"
+                    )
+        elif (
+            a is missing
+            or b is missing
+            or json.dumps(a, sort_keys=True) != json.dumps(b, sort_keys=True)
+        ):
+            found.append(path or "/")
+
+    try:
+        visit(json.loads(left_text), json.loads(right_text), "")
+    except RecursionError:
+        return found + ["(nesting too deep to locate the rest)"]
+    return found or ["(location unknown)"]
+
+
+def annotation_ids(value):
+    """Collect annotation mark IDs across ADF content and marks (ignoring opaque attrs)."""
+    ids = set()
+
+    def visit(node):
+        if isinstance(node, dict):
+            if node.get("type") == "annotation":
+                attrs = node.get("attrs")
+                if isinstance(attrs, dict) and isinstance(attrs.get("id"), str):
+                    ids.add(attrs["id"])
+            for key in ("content", "marks"):
+                visit(node.get(key))
+        elif isinstance(node, list):
+            for child in node:
+                visit(child)
+
+    visit(value)
+    return ids
+
+
+def is_partial_page_link_title_drop(as_sent, untitled):
+    return (
+        bool(as_sent)
+        and bool(untitled)
+        and all(LINK_HREF_PATH.search(path) for path in as_sent)
+        and all(LINK_HREF_PATH.search(path) for path in untitled)
+        and not (set(as_sent) & set(untitled))
+    )
+
+
 def read_snapshot(path, client, page_id):
     value = read_json(path)
     if not isinstance(value, dict):
@@ -346,50 +450,71 @@ class Client:
                 f"{method} request failed; check connectivity and read the page before retrying"
             ) from error
 
+    def paginate(self, resource_path, query, label):
+        resource_url = self.api + resource_path
+        path = f"{resource_url}?{query}"
+        expected = urllib.parse.urlsplit(resource_url)
+        seen = set()
+        results = []
+        while path:
+            if path in seen:
+                raise ConfluenceError(
+                    f"Repeated {label} pagination link; response is incomplete"
+                )
+            seen.add(path)
+            payload = self.call(path)
+            if not isinstance(payload, dict):
+                raise ConfluenceError(
+                    f"Invalid {label} pagination payload; response is incomplete"
+                )
+            items = payload.get("results")
+            if not isinstance(items, list):
+                raise ConfluenceError(
+                    f"Invalid {label} pagination payload; response is incomplete"
+                )
+            results.extend(items)
+            links = payload.get("_links", {})
+            if not isinstance(links, dict):
+                raise ConfluenceError(
+                    f"Invalid {label} pagination metadata; response is incomplete"
+                )
+            next_link = links.get("next")
+            if next_link is not None and not isinstance(next_link, str):
+                raise ConfluenceError(
+                    f"Invalid {label} pagination metadata; response is incomplete"
+                )
+            if next_link:
+                current_url = urllib.parse.urljoin(self.api, path)
+                next_url = urllib.parse.urljoin(current_url, next_link)
+                parsed = urllib.parse.urlsplit(next_url)
+                if (
+                    (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc)
+                    or parsed.path
+                    not in (expected.path, f"/wiki/api/v2/{resource_path}")
+                    or not parsed.query
+                    or parsed.fragment
+                ):
+                    raise ConfluenceError(f"Unexpected {label} pagination target")
+                # Gateway requests can receive site-relative /wiki pagination links.
+                path = resource_url + "?" + parsed.query
+            else:
+                path = None
+        return results
+
     def page(self, page_id):
         page = self.call(f"pages/{page_id}?body-format=atlas_doc_format&status=current")
         if str(page["id"]) != page_id or page["status"] != "current":
             raise ConfluenceError("Expected the requested published page")
         adf = page_adf(page)
         appearance = {}
-        path = f"pages/{page_id}/properties?limit=100"
-        property_url = self.api + f"pages/{page_id}/properties"
-        seen = set()
-        while path:
-            if path in seen:
-                raise ConfluenceError(
-                    "Repeated property pagination link; snapshot is incomplete"
-                )
-            seen.add(path)
-            properties = self.call(path)
-            for prop in properties["results"]:
-                if "appearance" in prop["key"]:
-                    appearance[prop["key"]] = {
-                        "value": prop["value"],
-                        "version": prop["version"]["number"],
-                    }
-            links = properties.get("_links", {})
-            if not isinstance(links, dict):
-                raise ConfluenceError(
-                    "Invalid property pagination metadata; snapshot is incomplete"
-                )
-            next_link = links.get("next")
-            if next_link:
-                current_url = urllib.parse.urljoin(self.api, path)
-                next_url = urllib.parse.urljoin(current_url, next_link)
-                parsed = urllib.parse.urlsplit(next_url)
-                expected = urllib.parse.urlsplit(property_url)
-                if (
-                    (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc)
-                    or parsed.path
-                    not in (expected.path, f"/wiki/api/v2/pages/{page_id}/properties")
-                    or parsed.fragment
-                ):
-                    raise ConfluenceError("Unexpected property pagination target")
-                # Gateway requests can receive site-relative /wiki pagination links.
-                path = property_url + "?" + parsed.query
-            else:
-                path = None
+        for prop in self.paginate(
+            f"pages/{page_id}/properties", "limit=100", "property"
+        ):
+            if "appearance" in prop["key"]:
+                appearance[prop["key"]] = {
+                    "value": prop["value"],
+                    "version": prop["version"]["number"],
+                }
         return {
             "site": self.site,
             "id": page_id,
@@ -399,6 +524,14 @@ class Client:
             "adf": adf,
             "appearance": appearance,
         }
+
+    def inline_comments(self, page_id):
+        statuses = "&".join(
+            f"resolution-status={status}" for status in INLINE_COMMENT_STATUSES
+        )
+        return self.paginate(
+            f"pages/{page_id}/inline-comments", f"limit=250&{statuses}", "comment"
+        )
 
     def check_draft(self, page_id, current):
         draft = self.call(
@@ -463,28 +596,59 @@ def statistics(value):
 
 def cmd_get(client, args):
     page = client.page(args.page_id)
-    with Path(args.out).open("x", encoding="utf-8") as file:
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x", encoding="utf-8") as file:
         json.dump(page, file, ensure_ascii=False, indent=2)
         file.write("\n")
     title = json.dumps(page["title"], ensure_ascii=False)
     print(
-        f"Saved {args.out}: page {args.page_id} {title} v{page['version']}, "
+        f"Saved {args.out}: {page['site']} page {args.page_id} {title} v{page['version']}, "
         f"{len(page['adf']['content'])} top-level nodes"
     )
     print(json.dumps(statistics(page["adf"]), sort_keys=True))
 
 
+def cmd_diff(args):
+    base_adf = read_adf(args.base)
+    new_adf = read_adf(args.new)
+    changed = diff_paths(base_adf, new_adf)
+    if changed:
+        print(f"Changed paths ({len(changed)}):")
+        for path in changed:
+            print(path)
+        if any(MARKS_PATH.search(path) for path in changed):
+            print("Note: mark indexes follow sorted mark order, not file order.")
+    else:
+        print("No ADF differences.")
+    base_annotations = annotation_ids(base_adf)
+    new_annotations = annotation_ids(new_adf)
+    removed = sorted(base_annotations - new_annotations)
+    added = sorted(new_annotations - base_annotations)
+    print("Removed annotation IDs: " + (", ".join(removed) if removed else "none"))
+    if added:
+        print("Added annotation IDs: " + ", ".join(added))
+
+
+def cmd_comments(client, args):
+    comments = client.inline_comments(args.page_id)
+    print(json.dumps(comments, ensure_ascii=False, indent=2))
+
+
 def verify(client, page_id, base, sent):
     now = client.page(page_id)
     expected_version = base["version"] + (canonical(base["adf"]) != canonical(sent))
-    changed = differences(sent, now["adf"])
+    as_sent = differences(sent, now["adf"])
+    changed = as_sent
+    partial_title_drop = False
     # Accept the page as sent or with every page-link title dropped. A save that keeps some titles
     # and drops others fails, which errs on the side of reporting.
     # When both fail, report the comparison with fewer differences: it is less likely to list title
     # drops that the other comparison accepts. An empty list means the untitled form matched.
-    if changed:
+    if as_sent:
         untitled = differences(without_page_link_titles(sent), now["adf"])
-        changed = min(changed, untitled, key=len)
+        changed = min(as_sent, untitled, key=len)
+        partial_title_drop = is_partial_page_link_title_drop(as_sent, untitled)
     checks = {
         "stored ADF matches sent ADF": not changed,
         "appearance unchanged": canonical(now["appearance"])
@@ -497,6 +661,10 @@ def verify(client, page_id, base, sent):
         print(f"{label}: {passed}")
     if changed:
         print("Stored ADF differs at:", summarize(changed))
+        if partial_title_drop:
+            print(
+                "Note: stored ADF mismatch is limited to page-link titles dropped from only some links."
+            )
     print("Baseline counts:", json.dumps(statistics(base["adf"]), sort_keys=True))
     print("Stored counts:", json.dumps(statistics(now["adf"]), sort_keys=True))
     if not all(checks.values()):
@@ -563,21 +731,35 @@ def main(argv=None):
     )
     commands = parser.add_subparsers(dest="command", required=True)
     get = commands.add_parser("get", help="Save a baseline snapshot to a new file")
+    diff = commands.add_parser(
+        "diff",
+        help="Compare baseline and prepared ADF offline and list removed annotation IDs",
+    )
+    comments = commands.add_parser(
+        "comments",
+        help="Read all inline comments for a page across every resolution status",
+    )
     put = commands.add_parser("put", help="Publish an authorized edit and verify it")
     check = commands.add_parser("verify", help="Verify the stored page without writing")
-    for command in (get, put, check):
+    for command in (get, comments, put, check):
         command.add_argument("page_id", type=page_id)
     get.add_argument("out", type=Path)
-    for command in (put, check):
+    for command in (diff, put, check):
         command.add_argument("base", type=Path)
         command.add_argument("new", type=Path)
     put.add_argument("message")
     args = parser.parse_args(argv)
     try:
-        client = load_client(args.mcp_config, args.mcp_server)
-        {"get": cmd_get, "put": cmd_put, "verify": cmd_verify}[args.command](
-            client, args
-        )
+        if args.command == "diff":
+            cmd_diff(args)
+        else:
+            client = load_client(args.mcp_config, args.mcp_server)
+            {
+                "get": cmd_get,
+                "comments": cmd_comments,
+                "put": cmd_put,
+                "verify": cmd_verify,
+            }[args.command](client, args)
     except (ConfluenceError, ValueError, OSError, KeyError, TypeError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

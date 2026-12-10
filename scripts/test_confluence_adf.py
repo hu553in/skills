@@ -101,6 +101,9 @@ class HelperTests(unittest.TestCase):
             drift=None,
             next_link=None,
             property_pages=None,
+            comment_pages=None,
+            comment_next_link=None,
+            comment_raw_payload=None,
             put_reply="normal",
             put_status=200,
             after_write_error=None,
@@ -158,6 +161,31 @@ class HelperTests(unittest.TestCase):
                     return
                 parsed = urlsplit(self.path)
                 query = parse_qs(parsed.query)
+                if parsed.path.endswith("/inline-comments"):
+                    if state.comment_raw_payload is not None:
+                        self.respond(state.comment_raw_payload)
+                        return
+                    cursor = query.get("cursor", ["start"])[0]
+                    pages = state.comment_pages or {
+                        "start": (
+                            [
+                                {
+                                    "id": "c-1",
+                                    "resolutionStatus": "open",
+                                    "properties": {"inlineMarkerRef": "comment-23"},
+                                }
+                            ],
+                            state.comment_next_link,
+                        )
+                    }
+                    results, next_link = pages[cursor]
+                    self.respond(
+                        {
+                            "results": results,
+                            "_links": {"next": next_link} if next_link else {},
+                        }
+                    )
+                    return
                 if parsed.path.endswith("/properties"):
                     if state.version > 17 and state.after_write_error == "null-links":
                         self.respond({"results": [], "_links": None})
@@ -251,6 +279,10 @@ class HelperTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
+        # Keep loopback HTTP requests isolated from ambient shell or OS proxy settings.
+        proxy_patch = patch.object(adf.urllib.request, "getproxies", return_value={})
+        proxy_patch.start()
+        self.addCleanup(proxy_patch.stop)
         self.client = adf.Client(
             f"http://127.0.0.1:{self.server.server_port}/wiki", "Basic test-only"
         )
@@ -852,15 +884,228 @@ class HelperTests(unittest.TestCase):
                 "text": f"Link {number}",
                 "marks": [{"type": "link", "attrs": {"href": f"{page}{number}/Title"}}],
             }
-            for number in (1, 2)
+            for number in range(1, 8)
         ]
         self.new.write_text(json.dumps(sent), encoding="utf-8")
         self.assertEqual(self.put()[0], 0)
-        self.state.document["content"][0]["content"][1]["marks"][0]["attrs"]["href"] = (
-            page + "1"
-        )
+        # Drop titles from only 6 of 7 links (past the 5-path display cap).
+        for index in range(1, 7):
+            self.state.document["content"][0]["content"][index]["marks"][0]["attrs"][
+                "href"
+            ] = f"{page}{index}"
         command = ("verify", "123", str(self.base), str(self.new))
-        self.assertEqual(self.run_command(*command)[0], 1)
+        code, output, _ = self.run_command(*command)
+        self.assertEqual(code, 1)
+        self.assertIn(
+            "mismatch is limited to page-link titles dropped from only some links",
+            output,
+        )
+        # Adding a bad link target or real content change clears that diagnosis.
+        self.state.document["content"][0]["content"][7]["marks"][0]["attrs"]["href"] = (
+            page + "7/Other+title"
+        )
+        code, output, _ = self.run_command(*command)
+        self.assertEqual(code, 1)
+        self.assertNotIn("mismatch is limited to page-link titles", output)
+        self.state.document["content"][0]["content"][7]["marks"][0]["attrs"]["href"] = (
+            page + "7/Title"
+        )
+        self.state.document["content"][0]["content"][0]["text"] = "Drifted"
+        code, output, _ = self.run_command(*command)
+        self.assertEqual(code, 1)
+        self.assertNotIn("mismatch is limited to page-link titles", output)
+
+    def test_get_prints_site_and_creates_parent_directories(self):
+        nested = self.root / "nested/session/base.json"
+        code, output, error = self.run_command("get", "123", str(nested))
+        self.assertEqual((code, error), (0, ""))
+        self.assertTrue(nested.is_file())
+        self.assertIn(self.client.site, output)
+        self.assertEqual(self.run_command("get", "123", str(nested))[0], 1)
+
+    def test_comments_fetches_all_statuses_paginates_under_gateway_and_validates_payload(
+        self,
+    ):
+        self.client = adf.Client(
+            f"http://127.0.0.1:{self.server.server_port}/ex/confluence/cloud-id/wiki",
+            "Basic test-only",
+        )
+        self.load_client.return_value = self.client
+        self.state.comment_pages = {
+            "start": (
+                [
+                    {
+                        "id": "c-1",
+                        "resolutionStatus": "open",
+                        "properties": {"inlineMarkerRef": "comment-23"},
+                    }
+                ],
+                "/wiki/api/v2/pages/123/inline-comments?cursor=second",
+            ),
+            "second": (
+                [
+                    {
+                        "id": "c-2",
+                        "resolutionStatus": "resolved",
+                        "properties": {"inlineMarkerRef": "comment-24"},
+                    }
+                ],
+                None,
+            ),
+        }
+        code, output, error = self.run_command("comments", "123")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(
+            json.loads(output),
+            self.state.comment_pages["start"][0]
+            + self.state.comment_pages["second"][0],
+        )
+        first_query = parse_qs(urlsplit(self.state.requests[0][1]).query)
+        self.assertEqual(
+            set(first_query["resolution-status"]),
+            {"open", "reopened", "resolved", "dangling"},
+        )
+        self.assertEqual(
+            self.state.requests[1][1],
+            "/ex/confluence/cloud-id/wiki/api/v2/pages/123/inline-comments?cursor=second",
+        )
+        self.state.comment_pages = None
+        for bad_next in (
+            "https://foreign.example/wiki/api/v2/pages/123/inline-comments?cursor=bad",
+            "/wiki/api/v2/pages/123/inline-comments",
+        ):
+            with self.subTest(bad_next=bad_next):
+                self.state.requests.clear()
+                self.state.comment_next_link = bad_next
+                code, _, error = self.run_command("comments", "123")
+                self.assertEqual(code, 1)
+                self.assertIn("Unexpected comment pagination target", error)
+                self.assertEqual(len(self.state.requests), 1)
+        self.state.requests.clear()
+        self.state.comment_next_link = (
+            "/wiki/api/v2/pages/123/inline-comments?limit=250"
+            "&resolution-status=open&resolution-status=reopened"
+            "&resolution-status=resolved&resolution-status=dangling"
+        )
+        code, _, error = self.run_command("comments", "123")
+        self.assertEqual(code, 1)
+        self.assertIn("Repeated comment pagination link", error)
+        self.assertEqual(len(self.state.requests), 1)
+        self.state.comment_next_link = None
+        for bad_payload, expected_message in (
+            ([], "Invalid comment pagination payload"),
+            (
+                {"results": [], "_links": {"next": 123}},
+                "Invalid comment pagination metadata",
+            ),
+        ):
+            with self.subTest(bad_payload=bad_payload):
+                self.state.comment_raw_payload = bad_payload
+                code, _, error = self.run_command("comments", "123")
+                self.assertEqual(code, 1)
+                self.assertIn(expected_message, error)
+        self.state.comment_raw_payload = None
+
+    def test_diff_lists_all_changed_paths_aligns_insertions_and_tracks_annotations(
+        self,
+    ):
+        updated = copy.deepcopy(DOCUMENT)
+        updated["content"][1]["content"][1]["marks"] = [{"type": "strong"}]
+        updated["content"][2]["attrs"]["parameters"]["fake"] = {
+            "type": "annotation",
+            "attrs": {"id": "opaque-id"},
+        }
+        updated["content"][0]["content"][0]["text"] = "Edited"
+        updated["content"][1]["content"][0]["attrs"]["text"] = "@Updated"
+        updated["content"][1]["content"][2]["attrs"]["url"] = (
+            "https://example.atlassian.net/browse/EXAMPLE-2"
+        )
+        updated["content"][3]["attrs"]["width"] = 900
+        updated["content"][4]["attrs"]["opaque"] = [2]
+        self.new.write_text(json.dumps(updated), encoding="utf-8")
+        code, output, error = self.run_command("diff", str(self.base), str(self.new))
+        self.assertEqual((code, error), (0, ""))
+        self.assertNotIn("...", output)
+        self.assertIn("/content/0/content/0/text", output)
+        self.assertIn("/content/4/attrs/opaque", output)
+        self.assertIn("Removed annotation IDs: comment-23", output)
+        self.assertIn("mark indexes follow sorted mark order, not file order", output)
+        self.assertNotIn("opaque-id", output)
+        self.assertEqual(self.state.requests, [])
+
+        reordered = copy.deepcopy(DOCUMENT)
+        reordered["content"][1]["content"][1]["marks"].reverse()
+        self.new.write_text(json.dumps(reordered), encoding="utf-8")
+        code, output, error = self.run_command("diff", str(self.base), str(self.new))
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("No ADF differences.", output)
+        self.assertIn("Removed annotation IDs: none", output)
+
+        # Insertion before an untouched table plus an unrelated edit after it.
+        inserted = copy.deepcopy(DOCUMENT)
+        inserted["content"].insert(
+            1, {"type": "paragraph", "content": [{"type": "text", "text": "Inserted"}]}
+        )
+        inserted["content"][5]["attrs"]["opaque"] = [99]
+        self.new.write_text(json.dumps(inserted), encoding="utf-8")
+        code, output, error = self.run_command("diff", str(self.base), str(self.new))
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("/content (inserted new[1])", output)
+        self.assertIn("/content/4->5/attrs/opaque", output)
+        self.assertNotIn("mark indexes follow sorted mark order", output)
+
+        # Insertion adjacent to a damaged table and edited tail exposes the full replaced range.
+        damaged = copy.deepcopy(DOCUMENT)
+        damaged["content"].insert(
+            3, {"type": "paragraph", "content": [{"type": "text", "text": "Inserted"}]}
+        )
+        del damaged["content"][4]["attrs"]["width"]
+        damaged["content"][5]["attrs"]["opaque"] = [99]
+        self.new.write_text(json.dumps(damaged), encoding="utf-8")
+        code, output, error = self.run_command("diff", str(self.base), str(self.new))
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("/content (replaced base[3..4] -> new[3..5])", output)
+
+        # Moving a block keeps list length equal yet aligns to one delete and one insert.
+        moved = copy.deepcopy(DOCUMENT)
+        moved["content"].append(moved["content"].pop(1))
+        self.new.write_text(json.dumps(moved), encoding="utf-8")
+        code, output, error = self.run_command("diff", str(self.base), str(self.new))
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("Changed paths (2):", output)
+        self.assertIn("/content (deleted base[1])", output)
+        self.assertIn("/content (inserted new[4])", output)
+
+        # Large page (>=200 nodes) with many identical empty paragraphs aligns cleanly (autojunk=False).
+        empty = {"type": "paragraph"}
+        big_base = {
+            "type": "doc",
+            "version": 1,
+            "content": [
+                empty
+                if idx % 10 == 0
+                else {
+                    "type": "paragraph",
+                    "content": [{"type": "text", "text": f"p{idx}"}],
+                }
+                for idx in range(250)
+            ],
+        }
+        big_new = copy.deepcopy(big_base)
+        big_new["content"].insert(
+            10, {"type": "paragraph", "content": [{"type": "text", "text": "Added"}]}
+        )
+        big_new["content"][12]["content"][0]["text"] = "Edited neighbor"
+        big_base_path = self.root / "big-base.json"
+        big_new_path = self.root / "big-new.json"
+        big_base_path.write_text(json.dumps(big_base), encoding="utf-8")
+        big_new_path.write_text(json.dumps(big_new), encoding="utf-8")
+        code, output, error = self.run_command(
+            "diff", str(big_base_path), str(big_new_path)
+        )
+        self.assertEqual((code, error), (0, ""))
+        self.assertIn("/content (inserted new[10])", output)
+        self.assertIn("/content/11->12/content/0/text", output)
 
     def test_does_not_publish_when_adf_is_unchanged_or_only_marks_are_reordered(self):
         document = copy.deepcopy(DOCUMENT)
@@ -1205,7 +1450,7 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 adf.normalize_site(value)
 
-    def test_help_needs_no_credentials(self):
+    def test_help_and_diff_need_no_credentials(self):
         with (
             patch.dict(os.environ, {}, clear=True),
             redirect_stdout(StringIO()),
@@ -1213,6 +1458,20 @@ class ConfigurationTests(unittest.TestCase):
         ):
             adf.main(["--help"])
         self.assertEqual(result.exception.code, 0)
+        with TemporaryDirectory() as directory:
+            base = Path(directory) / "base.json"
+            new = Path(directory) / "new.json"
+            base.write_text(json.dumps({"adf": DOCUMENT}), encoding="utf-8")
+            new.write_text(json.dumps(DOCUMENT), encoding="utf-8")
+            stdout, stderr = StringIO(), StringIO()
+            with (
+                patch.dict(os.environ, {}, clear=True),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                code = adf.main(["diff", str(base), str(new)])
+        self.assertEqual((code, stderr.getvalue()), (0, ""))
+        self.assertIn("No ADF differences.", stdout.getvalue())
 
 
 if __name__ == "__main__":

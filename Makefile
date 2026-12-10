@@ -2,6 +2,7 @@
 
 ACTIONLINT := bunx --minimum-release-age 259200 github-actionlint
 RUFF := uvx --exclude-newer 3d ruff
+UV_PYTHON := uv run --exclude-newer 3d --with pyyaml --with skills-ref --with markdown-it-py python
 PYTHON_FILES := scripts/*.py $(wildcard */scripts/*.py)
 
 .PHONY: lint
@@ -18,14 +19,14 @@ lint-fix:
 
 .PHONY: test
 test:
-	uv run --exclude-newer 3d --with pyyaml python -m unittest discover -s scripts
+	$(UV_PYTHON) -m unittest discover -s scripts
 
 .PHONY: check-config
 check-config:
 	bunx --minimum-release-age 259200 lefthook validate
 	DISABLE_TELEMETRY=1 bunx --minimum-release-age 259200 skills add . --list
 	uvx --exclude-newer 3d check-jsonschema --schemafile https://skills.sh/schemas/skills.sh.schema.json skills.sh.json
-	uv run --exclude-newer 3d --with pyyaml python scripts/check_skills.py
+	$(UV_PYTHON) scripts/check_skills.py
 
 .PHONY: check-workflows
 check-workflows:

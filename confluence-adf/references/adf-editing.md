@@ -79,37 +79,14 @@ only when required by the request and supported by the macro's actual contract.
 ## Comment anchors and preservation checks
 
 Preserve annotation marks and IDs on unchanged text; moving or deleting annotated text may move or
-orphan its comment's anchor. The helper's CLI commands do not read comments and cannot prove that a
-comment still targets the intended text. When editing annotated text:
+orphan its comment's anchor. `put` and `verify` do not read comments and cannot prove that a comment
+still targets the intended text. When editing annotated text:
 
 1. Read the page's inline comments through the host's Confluence tool if its response includes
    `properties.inlineMarkerRef` and `resolutionStatus` and it can return comments of all four
-   resolution statuses (`open`, `reopened`, `resolved`, `dangling`). Otherwise use the helper's
-   client, which keeps its redirect and API-context checks. Scoped tokens also need
-   `read:comment:confluence` (see [helper usage](helper-usage.md)). Do not put the token in a
-   command argument. Request every resolution status explicitly, since the API's default is not
-   documented.
-
-   Run it with `python3 -B` so the import writes no bytecode into the skill directory.
-
-   ```python
-   import sys
-
-   sys.path.insert(0, "SCRIPT_DIR")  # this skill's scripts directory
-   from confluence_adf import load_client
-
-   CONFIG = None  # or the MCP config path
-   # Pass "SERVER_KEY" as a second argument when the commands use --mcp-server.
-   client = load_client(CONFIG)
-   statuses = "&".join(
-       f"resolution-status={status}"
-       for status in ("open", "reopened", "resolved", "dangling")
-   )
-   comments = client.call(f"pages/PAGE_ID/inline-comments?limit=250&{statuses}")
-   ```
-
-   Follow `_links.next` by passing only the part after `/api/v2/`; the link is site-relative, and
-   the helper refuses it as given under a gateway context URL.
+   resolution statuses (`open`, `reopened`, `resolved`, `dangling`). Otherwise run
+   `comments PAGE_ID` through the helper (scoped tokens also need `read:comment:confluence`; see
+   [helper usage](helper-usage.md)).
 
 2. Match each comment's `properties.inlineMarkerRef` to an annotation mark's `attrs.id`, and note
    its `resolutionStatus`. The marks in `base.json`, not the fetched comments, decide what to keep:
@@ -121,11 +98,11 @@ comment still targets the intended text. When editing annotated text:
    keep their marks too. If the text appears more than once there, use the occurrence that matches
    the original context; when none clearly does, the text no longer appears, or it now sits in a
    `codeBlock`, leave the mark out and report it.
-4. Before publishing, list in the final report every `annotation` `attrs.id` present in `base.json`
-   but absent from `new.json`, whether or not a comment was fetched for it, with its
-   `resolutionStatus` when known. If the helper's verification fails or another tool writes the
-   page, repeat the check on a fresh `get` of the stored page. A `dangling` status confirms the same
-   loss once Confluence has updated it.
+4. Run `diff base.json new.json` before publishing and list in the final report every removed
+   `annotation` `attrs.id`, whether or not a comment was fetched for it, with its `resolutionStatus`
+   when known. If the helper's verification fails or another tool writes the page, repeat `diff` on
+   a fresh `get` of the stored page. A `dangling` status confirms the same loss once Confluence has
+   updated it.
 
 Keep comments outside the authorized edit untouched.
 

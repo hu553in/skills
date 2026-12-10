@@ -45,12 +45,17 @@ Use a fresh scratch directory for each edit. `get` refuses to overwrite an exist
 
 ```sh
 python3 scripts/confluence_adf.py get 123456 /tmp/edit-session/base.json
+python3 scripts/confluence_adf.py diff /tmp/edit-session/base.json /tmp/edit-session/new.json
+python3 scripts/confluence_adf.py comments 123456
 python3 scripts/confluence_adf.py put 123456 /tmp/edit-session/base.json /tmp/edit-session/new.json "Update the requested section"
 python3 scripts/confluence_adf.py verify 123456 /tmp/edit-session/base.json /tmp/edit-session/new.json
 ```
 
-Create the scratch directory first. `get` saves the site, page ID, title, status, published version,
-native ADF, and appearance property values and versions. `put` and `verify` accept a complete ADF
+`get` creates missing parent directories and saves the site, page ID, title, status, published
+version, native ADF, and appearance property values and versions. `diff` runs offline without
+credentials, aligns list insertions and deletions, and lists all changed paths and removed
+annotation IDs (mark indexes follow sorted mark order, not file order). `comments` reads inline
+comments across all four resolution statuses. `diff`, `put`, and `verify` accept a complete ADF
 document or a JSON object containing it under `adf` as the new file. Use the original snapshot as
 the baseline; older snapshots without site identity need a fresh `get`.
 
@@ -79,28 +84,8 @@ When the stored ADF matches neither the sent document nor its title-stripped for
 verification reports show up to five paths, then `...`, without content. Keys are escaped as in JSON
 Pointer (`~1` for `/`, `~0` for `~`) and as JSON strings. Macro paths stop at `attrs/parameters`,
 mark indexes follow sorted mark order, not the file's order, and a `(length a -> b)` entry hides any
-differences beneath that list.
-
-When `put` or `verify` reports a stored ADF mismatch and every listed path, ignoring a trailing
-`...`, ends in `/marks/N/attrs/href`, `get` the page into a new file and compare it locally with
-`python3 -B`, not with the truncated report:
-
-```python
-import sys
-
-sys.path.insert(0, "SCRIPT_DIR")  # this skill's scripts directory
-from confluence_adf import differences, read_adf, without_page_link_titles
-
-sent, stored = read_adf("new.json"), read_adf("stored.json")
-dropped = differences(sent, stored)
-kept = differences(without_page_link_titles(sent), stored)
-```
-
-Treat the stored ADF as matching only when every path in both lists ends in `/marks/N/attrs/href`,
-no path appears in both lists, the title, version, and appearance checks passed, and `stored.json`
-records the version the helper reported. A path in both lists is a link whose stored URL matches
-neither form. State in the final report that the helper's check failed and what the local comparison
-accepted.
+differences beneath that list. When the mismatch is limited to page-link titles dropped from only
+some links, `verify` still fails and prints a note stating so.
 
 The helper validates the document envelope, not every editor-specific node. Keep unfamiliar content
 unchanged and use the service's validation for supported nodes.

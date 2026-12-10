@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import unittest
 from contextlib import redirect_stdout
 from io import StringIO
@@ -7,7 +9,12 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import check_skills
-from check_skills import load_frontmatter, require_text, validate_agent_metadata
+from check_skills import (
+    GIT_LOCAL_ENV_VARS,
+    require_text,
+    split_frontmatter,
+    validate_agent_metadata,
+)
 
 
 class CatalogTests(unittest.TestCase):
@@ -54,13 +61,26 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, message):
                     check_skills.main()
 
-    def test_rejects_mismatched_frontmatter_name(self):
-        self.skill_file.write_text(
-            "---\nname: other\ndescription: Example skill\n---\n",
-            encoding="utf-8",
+    def test_rejects_mismatched_frontmatter_name_and_spec_violations(self):
+        cases = (
+            (
+                "---\nname: other\ndescription: Example skill\n---\n",
+                "must match skill name 'other'",
+            ),
+            (
+                "---\nname: example\ndescription: Example skill\nunknown: true\n---\n",
+                "Unexpected fields in frontmatter",
+            ),
+            (
+                f"---\nname: example\ndescription: {'x' * 1025}\n---\n",
+                "exceeds 1024 character limit",
+            ),
         )
-        with self.assertRaisesRegex(ValueError, "frontmatter name must be 'example'"):
-            check_skills.main()
+        for source, message in cases:
+            with self.subTest(message=message):
+                self.skill_file.write_text(source, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, message):
+                    check_skills.main()
 
     def test_rejects_missing_readme_entry(self):
         (self.root / "README.md").write_text("# Skills\n", encoding="utf-8")
@@ -70,6 +90,77 @@ class CatalogTests(unittest.TestCase):
     def test_rejects_empty_skill_catalog(self):
         self.skill_file.unlink()
         with self.assertRaisesRegex(ValueError, "no skills found"):
+            check_skills.main()
+
+    def test_validates_relative_links_and_rejects_broken_escaping_or_orphaned_references(
+        self,
+    ):
+        references = self.skill_file.parent / "references"
+        references.mkdir()
+        guide = references / "guide.md"
+        guide.write_text(
+            "# Guide\n\n"
+            "See [details][d], `[code](missing.md)`, and [web](https://example.com).\n\n"
+            "[d]: details.md#top\n",
+            encoding="utf-8",
+        )
+        details = references / "details.md"
+        details.write_text(
+            "# Details\n\n```md\n[ignored](missing.md)\n```\n",
+            encoding="utf-8",
+        )
+        self.skill_file.write_text(
+            "---\nname: example\ndescription: Example [ignored](missing.md) skill\n---\n"
+            "# Example\n\nRead [wrapped\nguide](references/guide.md).\n",
+            encoding="utf-8",
+        )
+        (references / ".DS_Store").write_bytes(b"\0\0")
+        with redirect_stdout(StringIO()):
+            check_skills.main()
+
+        orphan = references / "orphan.md"
+        orphan.write_text("# Orphan\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unreferenced file"):
+            check_skills.main()
+        orphan.unlink()
+
+        guide.write_text("# Guide\n\nSee [missing](missing.md).\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "broken relative link"):
+            check_skills.main()
+
+        guide.write_text("# Guide\n\nSee [root](../../README.md).\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "escapes skill directory"):
+            check_skills.main()
+
+    def test_ignores_gitignored_files_in_references_and_catches_untracked_orphans(self):
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in GIT_LOCAL_ENV_VARS
+        }
+        subprocess.run(
+            ["git", "init", "-q"],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            env=env,
+        )
+        (self.root / ".gitignore").write_text(".DS_Store\n*.tmp\n", encoding="utf-8")
+        references = self.skill_file.parent / "references"
+        references.mkdir()
+        (references / "guide.md").write_text("# Guide\n", encoding="utf-8")
+        (references / ".DS_Store").write_bytes(b"\0\0")
+        (references / "scratch.tmp").write_text("temp\n", encoding="utf-8")
+        self.skill_file.write_text(
+            "---\nname: example\ndescription: Example skill\n---\n"
+            "# Example\n\nRead [guide](references/guide.md).\n",
+            encoding="utf-8",
+        )
+        with redirect_stdout(StringIO()):
+            check_skills.main()
+
+        (references / "orphan.md").write_text("# Orphan\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unreferenced file"):
             check_skills.main()
 
 
@@ -91,7 +182,7 @@ class FrontmatterTests(unittest.TestCase):
                         encoding="utf-8",
                     )
                     self.assertEqual(
-                        load_frontmatter(path),
+                        split_frontmatter(path)[0],
                         {"name": "example", "description": expected},
                     )
 
@@ -99,7 +190,7 @@ class FrontmatterTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "SKILL.md"
             path.write_bytes(b"---\r\nname: example\r\n---")
-            self.assertEqual(load_frontmatter(path), {"name": "example"})
+            self.assertEqual(split_frontmatter(path)[0], {"name": "example"})
 
     def test_rejects_missing_delimiters_and_non_mapping_metadata(self):
         cases = [
@@ -119,7 +210,7 @@ class FrontmatterTests(unittest.TestCase):
                 with self.subTest(source=source):
                     path.write_text(source, encoding="utf-8")
                     with self.assertRaisesRegex(error_type, message):
-                        load_frontmatter(path)
+                        split_frontmatter(path)
 
 
 class MetadataTests(unittest.TestCase):
