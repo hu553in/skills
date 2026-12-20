@@ -4,8 +4,8 @@
   "groupings": [
     {
       "title": "Code review",
-      "description": "Review changes in council rounds and decide what to fix.",
-      "skills": ["council-review-loop"]
+      "description": "Review code changes in council rounds or inspect UI changes in screenshots.",
+      "skills": ["council-review-loop", "visual-diff-gallery"]
     },
     {
       "title": "Repository hygiene",

@@ -7,4 +7,5 @@ Thumbs.db
 .idea/
 *.iml
 __pycache__/
+*.py[cod]
 .ruff_cache/

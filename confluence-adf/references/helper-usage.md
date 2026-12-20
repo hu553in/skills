@@ -16,7 +16,7 @@ also needs `read:comment:confluence`.
 
 When credentials already belong to a local MCP server, pass its JSON configuration explicitly:
 
-```sh
+```bash
 python3 scripts/confluence_adf.py --mcp-config ~/.claude.json get 123456 /tmp/base.json
 ```
 
@@ -43,7 +43,7 @@ disable verification.
 
 Use a fresh scratch directory for each edit. `get` refuses to overwrite an existing snapshot.
 
-```sh
+```bash
 python3 scripts/confluence_adf.py get 123456 /tmp/edit-session/base.json
 python3 scripts/confluence_adf.py diff /tmp/edit-session/base.json /tmp/edit-session/new.json
 python3 scripts/confluence_adf.py comments 123456

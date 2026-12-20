@@ -7,9 +7,11 @@ Personal reusable agent skills.
 
 ## Code review
 
-- [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which a council of
-  different reviewer models reviews each round and the agent you prompt leads, deciding and fixing
-  until two consecutive clean rounds.
+- [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which independent reviewer
+  models inspect the full change each round and one lead verifies and applies fixes until two
+  consecutive clean rounds and a passing gate on the same snapshot.
+- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md): builds one self-contained dark HTML
+  screenshot gallery of visible UI changes or requested screens and states, with short captions.
 
 ## Repository hygiene
 
@@ -32,56 +34,35 @@ Personal reusable agent skills.
 
 ## Requirements
 
-- Bun for installation and repository checks
-- Make for repository checks
-- uv for repository maintenance
-- Python 3.10 or newer for the Confluence helper; credentials and API usage are documented in
-  [`confluence-adf`](confluence-adf/references/helper-usage.md).
+- Bun for installing skills
+- Python 3.10 or newer for the visual diff gallery and Confluence helpers. Confluence credentials
+  and API usage are documented in [`confluence-adf`](confluence-adf/references/helper-usage.md).
 
 ## Install
 
-```sh
+```bash
 bunx skills add hu553in/skills
 ```
 
-Then invoke a skill by name when the workflow applies:
+Invoke an installed skill by name when the workflow applies:
 
 ```text
-Use $council-review-loop to review this change in council rounds until two clean rounds, reporting every skipped finding and accepted trade-off.
-Use $repo-fleet-standardization to standardize docs, tooling configs, dependency automation, and GitHub metadata across related repositories without touching application code or staging/committing unrequested changes.
-Use $poke-talking to follow its communication style.
-Use $shkya to answer this request in Russian with context-appropriate ШКЯ phrasing, preserving the full meaning.
-Use $shkya for the rest of this conversation until I ask you to turn it off.
-Use $confluence-adf to apply the requested edit to this existing Confluence Cloud page, preserving unrelated ADF content and verifying the saved version and page appearance.
+Use $council-review-loop to review and fix this change until two clean rounds and a passing gate.
 ```
 
-## Repository layout
+## Development
 
-- `<skill-name>/SKILL.md` contains the reusable workflow.
-- `<skill-name>/references/` holds conditional guidance and examples, linked from the entrypoint
-  with instructions on when to read them.
-- `<skill-name>/scripts/` holds executable helpers when the workflow needs deterministic operations.
-- `<skill-name>/agents/openai.yaml` contains the OpenAI agent prompt metadata.
-- `skills.sh.json` groups skills on the skills.sh repository page. It does not change CLI
-  installation or any `SKILL.md` content.
+Requires Make, Bun, `uv`, `lefthook`, `actionlint`, and `cog`.
 
-## Maintenance
-
-Install the Lefthook checks once per clone:
-
-```sh
-bunx lefthook install
+```bash
+lefthook install
+make check
 ```
 
-When adding a skill:
+Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
+(`make check-static-fix`) for static checks without tests or skills.sh validation. Every skill under
+`<skill-name>/SKILL.md` must also be listed in `skills.sh.json` and this README.
 
-1. Place it under `<skill-name>/SKILL.md`.
-2. Add agent-specific metadata under `<skill-name>/agents/` when needed.
-3. Add the skill slug to `skills.sh.json` so the skills.sh page stays organized.
-4. Add the skill to the appropriate catalog section in this README.
-5. Run `make check`. It validates formatting, workflows, `skills.sh.json` against the official
-   schema, skill structure, and the local skills.sh listing.
+## License
 
-`make test` runs the validator and skill-helper tests and is included in `make check`. Use
-`make lint-fix` for formatting and Ruff fixes, or `make check-fix` to apply those fixes and rerun
-the full gate.
+[MIT](LICENSE)

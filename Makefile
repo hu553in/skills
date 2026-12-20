@@ -1,7 +1,8 @@
 .DEFAULT_GOAL := check
 
-ACTIONLINT := bunx --minimum-release-age 259200 github-actionlint
-RUFF := uvx --exclude-newer 3d ruff
+SHELL := /bin/bash -euo pipefail
+
+RUFF := uv tool run --exclude-newer 3d ruff
 UV_PYTHON := uv run --exclude-newer 3d --with pyyaml --with skills-ref --with markdown-it-py python
 PYTHON_FILES := scripts/*.py $(wildcard */scripts/*.py)
 
@@ -21,19 +22,26 @@ lint-fix:
 test:
 	$(UV_PYTHON) -m unittest discover -s scripts
 
-.PHONY: check-config
-check-config:
-	bunx --minimum-release-age 259200 lefthook validate
-	DISABLE_TELEMETRY=1 bunx --minimum-release-age 259200 skills add . --list
-	uvx --exclude-newer 3d check-jsonschema --schemafile https://skills.sh/schemas/skills.sh.schema.json skills.sh.json
+.PHONY: check-skills
+check-skills:
 	$(UV_PYTHON) scripts/check_skills.py
 
-.PHONY: check-workflows
-check-workflows:
-	$(ACTIONLINT)
+.PHONY: check-config
+check-config:
+	DISABLE_TELEMETRY=1 bunx --minimum-release-age 3d skills add . --list
+	uv tool run --exclude-newer 3d check-jsonschema --schemafile https://skills.sh/schemas/skills.sh.schema.json skills.sh.json
+
+.PHONY: check-static
+check-static: lint check-skills
+	lefthook validate
+	actionlint
+
+.PHONY: check-static-fix
+check-static-fix: lint-fix
+	$(MAKE) check-static
 
 .PHONY: check
-check: lint test check-config check-workflows
+check: check-static test check-config
 
 .PHONY: check-fix
 check-fix: lint-fix

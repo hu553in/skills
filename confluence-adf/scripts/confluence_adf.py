@@ -63,7 +63,7 @@ def load_client(config_path=None, server="atlassian"):
                 "MCP config must contain mcpServers[server].env"
             ) from error
     if not isinstance(values, dict) or any(
-        not isinstance(values.get(key), str) or not values[key].strip()
+        not isinstance(value := values.get(key), str) or not value.strip()
         for key in CONFIG_KEYS
     ):
         raise ValueError(

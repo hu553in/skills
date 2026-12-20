@@ -1,145 +1,91 @@
 ---
 name: council-review-loop
 description:
-  Review a change in a loop of rounds, where a council of different reviewer models reviews
-  independently and one lead verifies, decides, and fixes, until two consecutive clean rounds. Use
-  when running, briefing, triaging, or stopping a council review loop.
+  Run a council review loop with at least two independent reviewer models and one lead who verifies
+  findings and applies fixes until two consecutive clean rounds and a passing gate on one snapshot.
 ---
 
 # Council review loop
 
-## Scope
+## Start
 
-- A review covers exactly the scope the owner named, by default every commit in scope plus the
-  staged and unstaged working tree and untracked files. Review every line of it and what it touches,
-  not the whole repository.
-- Every round reviews the whole scope again, not only the latest fixes.
-- Docs, tickets, and other text the loop writes are reviewed like code.
-- Follow the change into its relationships: callers, renames and deletions, registration, docs,
-  tests, and generated wiring. Trace data and state across modules, background work, and trust
-  boundaries.
-- A round counts only when every reviewer covered the same content and named any gaps. If the owner
-  changes the content mid-round, start the round again; staging or unstaging alone is not a content
-  change.
+Run only when the owner asks for the loop. Stop immediately on request. You lead and make the fixes
+in the working tree. Preserve unrelated changes. Leave the Git index, commits, and remotes untouched
+unless explicitly asked.
 
-## Roles
+Use the owner's scope, by default the commits under review plus all uncommitted changes. Include
+every loop fix. The snapshot is the working-tree content in scope, including non-ignored untracked
+files, so staging alone changes nothing. Recheck its hash before counting a round or gate and
+restart with zero clean rounds and no gate result if the snapshot changed.
 
-- Reviewers only review: read-only, no file or index changes, no builds, end-to-end runs, or full
-  test suites. Targeted tests, type checks, and in-memory probes are allowed.
-- Reviewers are at least two different models and work independently: no reviewer sees another's
-  findings from the same round. Agreement between them is then a strong signal.
-- Reviewers report every finding, rare cases included, each with their own estimate.
-- The lead is the agent the owner prompts. It runs the loop, verifies and decides every finding, and
-  makes the fixes. Asking for the loop authorizes these fixes within the scope; a request only to
-  brief, triage, or stop it does not.
-- Use review skills installed on the host for the parts of the change they cover, such as security,
-  accessibility, UI, or performance, and name the relevant ones in the reviewers' brief.
-- Each round's brief lists the decided items with their reasons. A decided item is raised again only
-  when its reason no longer holds.
+Keep one scratch file per loop outside the repository. Record the scope, base commit, initial lines
+added and deleted against the base (count untracked text as added), snapshot hash and command, clean
+count, actual models and outcome per round, batches, and gate result. Keep one entry per cause with
+the decision, reason, and each attempt's round, location, and approach. Update after every round,
+batch, and gate. Hand off the path and read the file first on resume.
 
-## What to look for
+## Review each round
 
-- Bugs and security or integrity holes: missing authorization on an object, unvalidated input at a
-  trust boundary, secrets or personal data in code, logs, or errors.
-- Concurrency and partial failure: races, non-atomic read-modify-write, missing idempotency, retries
-  of non-idempotent work, half-written state after an error, swallowed failures.
-- Lifecycle and limits: leaked timers, listeners, subscriptions, and connections; unbounded queries,
-  memory, or fan-out; repeated or N+1 queries; missing timeouts; behavior when a dependency slows
-  down or restarts midway.
-- Edge values: time zones, encodings and Unicode, precision, empty and maximum sizes.
-- Persisted data and dependencies: migrations against records already stored, declared and locked
-  versions that disagree, unhandled breaking changes in an upgrade.
-- Unfinished work and leftovers: dead code, unused exports, stale branches, obsolete compatibility
-  paths, tests for removed behavior.
-- Partial work: a change applied in some places that need it but not all. Partial, hacky, or
-  deferred work is either completed or reverted and recorded as a ticket.
-- Duplication: repeated logic that belongs to one shared owner, parallel helpers that do the same
-  job, two sources of truth, one requirement that needs synchronized edits in many places.
-- Custom code where the platform, an installed dependency, or an existing project helper already
-  does the job.
-- Overengineering: speculative abstractions, single-use indirection, guards for impossible states.
-- Inconsistency with sibling code and established patterns: naming, layering, error handling, UI
-  components, copy, commands, configuration, and environment defaults.
-- Unclear behavior for users or callers: flows, messages, errors, and copy they cannot follow,
-  accessibility gaps, missing or broken translations.
-- Docs out of sync with the code. Comments that narrate code, address a reviewer, or became untrue.
-- Tests that are tautological, mirror the implementation, only confirm their own mocks, or use
-  fixtures the real runtime cannot produce.
-- For UI changes: compare every changed spacing, size, and state with sibling screens.
+Give fresh reviewers the same snapshot, goal, scope, prior decisions and reasons, fixes, and
+relevant installed review skills. Reviewers work independently, make no edits, and may run targeted
+checks only. Keep reports separate until all finish.
 
-## Evidence
+Require complete reviews from at least two distinct models actually run, allowed by the owner and
+host. Keep completed reviews from this round for this snapshot. Retry each missing review needed for
+quorum once within those limits with a fresh reviewer. Without quorum, stop incomplete and report
+the gap.
 
-- Prove a finding with a run or an exact trace against the real code. Back a standards finding with
-  an existing precedent.
-- Prefer the real runtime over mocks and memory: the installed library source, real network and
-  abort semantics, and the real database.
-- Before reporting, check that callers, middleware, schemas, types, locks, or config do not already
-  enforce the invariant. State what could not be verified.
+- Inspect the whole scope every round, including fixes, deletions, tests, docs, and comments. Trace
+  callers, renames, wiring, shared owners, persisted data, versions, trust boundaries, races, and
+  failure paths.
+- Compare UI with the design system and sibling screens even without CSS changes. Check copy,
+  spacing, layout, loading, Suspense boundaries, fallbacks, errors, empty states, and focus.
+- Flag regressions, duplication, needless complexity, replaceable custom code, and tests that cannot
+  fail on real defects. Review how prior decisions were implemented. Reopen a decision only with
+  evidence that defeats its reason.
+- Check existing safeguards. Prove each finding with real code, installed library source, or a run.
+  Cite precedent for standards. Give each finding's location, reachable scenario, impact, whether
+  new or pre-existing, proof, and smallest fix. Name coverage gaps. Zero findings is valid.
 
-## Estimate for each finding
+## Decide and fix
 
-- Location: file and line, or the named artifact.
-- One sentence on what goes wrong for a real person, and how often.
-- Impact: data loss, data owned by the wrong user, a stuck or broken flow, wasted work, maintenance
-  cost, or cosmetic.
-- Whether retrying recovers it, or not applicable.
-- Whether the change introduced it or it was there before.
-- The smallest fix, its cost, and whether it adds permanent complexity.
-- Severity: P1 for data loss, a security or integrity hole, or a broken core flow; P2 for a real bug
-  with limited reach or a workaround; P3 for minor issues and cleanup.
+Finish investigating before deciding. Verify each decision against code or a run, including declines
+and deletions. Group findings by root cause. Choose **Fix now** for every in-scope instance or
+**Won't fix** with the reason and cost to users.
 
-## Decision rule
+Fix material in-scope defects, including pre-existing ones, security and integrity failures, broken
+or degraded flows, and UI departures from the design system or sibling screens. Decline nits unless
+the owner asked for cleanup, in which case decide each repeated pattern as a whole. Report
+out-of-scope findings. Edit outside scope only to fix a proven in-scope cause at its shared owner.
 
-- Fix when a real person can hit it and the fix is cheap.
-- When the fix costs more than the problem, accept the trade-off: users may live with an occasional
-  inconvenience, for now or for good.
-- Fix cosmetic and minor findings when cheap.
-- The lead's assessment decides priority. A reviewer's severity label does not.
-- Check that each proposed fix is necessary. Reviewers tend to overengineer.
-- A behavior guarded by a test or explained by a comment is deliberate until shown otherwise.
-- The report lists every skipped finding, accepted trade-off with what users lose, deferred item,
-  and any other call the owner might question, each with its reason. The owner can override any
-  decision.
+Before writing custom code or declining a costly fix, try deletion or simplification first, then
+native APIs or the standard library, a project helper, and finally a maintained library, even one
+not installed. Fix each cause once at its shared owner. Rethink that owner when patches cluster.
+Preserve each sibling's contract, such as `<button>` versus `<span role="button">`.
 
-## Fixing
+Count all edits from one round or gate, including automatic edits and repairs, as one batch. Count
+every attempt per cause, even within a batch. Replace failed approaches. Stop before a third attempt
+on one cause or a fourth batch overall. Report unresolved causes and what to cut.
 
-- Fix the root cause once at its shared owner, not per caller. No workarounds.
-- Reproduce a bug with a failing check before fixing it, when a check can show it.
-- Before a fix, read the tests and comments that guard the behavior being changed.
-- After a fix, run the tests that cover the changed behavior in every module that uses it, not only
-  the nearest one.
-- If a fix turns out wrong, undo it by hand instead of patching around it.
-- Remove obsolete paths instead of adding compatibility layers, unless supported persisted data, a
-  public contract, a staged rollout, or an explicit requirement needs them.
-- Outside the change and what it touches, report instead of fixing.
-- When a fixed failure comes back in the next round, stop patching it: cut it, simplify it once, or
-  ask the owner.
-- Keep guard tests minimal: the key cases, not every combination.
+Read guarding tests and comments before editing. Reproduce failures when possible. Keep tests
+minimal and behavioral. Run targeted checks across affected consumers on the real runtime (including
+affected browser engines for UI). For stale or contradictory results, rerun uncached and verify the
+test fails with the fix broken.
 
-## Stopping
+After each batch, reread the full diff against the base. Justify each new file, mock, script,
+dependency, or binary asset in its cause's entry. If growth in added lines exceeds the original diff
+size (initial additions plus deletions), justify the growth in the scratch file. Simplify or undo
+unjustified work by hand even when tests pass. Start a fresh round.
 
-- Stop after two consecutive clean rounds. A round is clean when it has no finding that the decision
-  rule says to fix, apart from cosmetic and minor ones. When the change itself is a cleanup, cleanup
-  findings count.
-- A round with a real finding is not clean, even after the fix. An owner edit between clean rounds
-  restarts the count.
-- When the same kind of finding keeps coming, the change has too much surface. Propose cutting it
-  instead of adding guards.
-- If the lead fixed anything after the last clean round, that round did not see it. Before the full
-  gate, two reviewers of different models, working independently, check only those fixes and what
-  they touch. This check is not a round. Its cosmetic and minor findings go to the owner's report
-  unfixed, so the loop can end. Any other finding the decision rule says to fix restarts the count
-  of clean rounds.
+## Finish
 
-## Verification
+A clean round changes nothing and leaves no **Fix now** findings.
 
-- Between rounds, run only targeted checks.
-- Run the project's full gate, such as the full test suites, the build, and the end-to-end tests,
-  once at the end, after the stop. A failure caused by the change reopens the loop, and the gate
-  runs again after the next stop.
-- Run heavy jobs one at a time.
-- Report which checks ran and which could not.
+After the first clean round on each snapshot, run the full project gate (build, full suites, and
+end-to-end tests), one heavy job at a time. Investigate failures and tests that pass only on retry,
+and send defects through the same triage. The gate passes only when every required check ran and
+every remaining failure is proven identical on the base and outside scope. If a required check
+cannot run or a blocker cannot be fixed, stop incomplete and report the gap.
 
-## Boundaries
-
-- Never stage, unstage, commit, or push during a review loop unless the owner asks.
+Finish after two consecutive clean rounds and a passing gate on the same snapshot. Report the
+snapshot, rounds, models, fixes, all declines and reasons, checks, gaps, and scratch file path.
