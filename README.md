@@ -10,8 +10,9 @@ Personal reusable agent skills.
 - [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which independent reviewer
   models inspect changes each round and one lead challenges findings and fixes until two clean Full
   rounds, a clean Delta when polish changes the snapshot, and a passing Gate.
-- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md): builds one self-contained dark HTML
-  screenshot gallery of visible UI changes or requested screens and states, with short captions.
+- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md): builds one self-contained dark HTML gallery
+  of visible UI changes or requested screens and states, using screenshots and short videos with
+  short captions.
 
 ## Repository hygiene
 

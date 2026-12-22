@@ -4,7 +4,7 @@
   "groupings": [
     {
       "title": "Code review",
-      "description": "Review code changes in council rounds or inspect UI changes in screenshots.",
+      "description": "Review code changes in council rounds or inspect UI changes in screenshots and short videos.",
       "skills": ["council-review-loop", "visual-diff-gallery"]
     },
     {

@@ -1,6 +1,6 @@
 interface:
   display_name: 'Visual diff gallery'
-  short_description: 'Screenshots of visible UI changes on one page'
+  short_description: 'Screenshots and short videos of UI changes on one page'
   default_prompt:
-    'Use $visual-diff-gallery to show the visible UI changes in this working tree on one screenshot
+    'Use $visual-diff-gallery to show the visible UI changes in this working tree on one gallery
     page.'
