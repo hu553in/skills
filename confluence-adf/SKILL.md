@@ -29,9 +29,9 @@ with native ADF, not page creation, legacy-editor conversion, or Confluence Data
 ## Read and prepare
 
 Read [helper usage and credentials](references/helper-usage.md) before running the script. Resolve
-`scripts/confluence_adf.py` relative to this `SKILL.md`, regardless of the agent's installation
-path. Use a session scratch directory outside published or committed content; snapshots contain page
-data.
+[the helper script](scripts/confluence_adf.py) relative to this `SKILL.md`, regardless of the
+agent's installation path. Use a private session scratch directory (such as `mktemp -d`) outside
+published or committed content; snapshots contain page data.
 
 1. Run `get PAGE_ID base.json`. Confirm the site, page ID, title, and requested edit against the
    saved snapshot. Keep `base.json` unchanged for conflict detection and recovery.

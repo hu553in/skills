@@ -32,10 +32,11 @@ viewport, and say which side is missing if one cannot be captured.
 
 ## 3. Render and check
 
-Keep the screenshots and `gallery.json` in one directory outside the repository. On refresh, update
-the same manifest to match the requested scope: reuse current shots, replace stale ones, and drop
-obsolete ones. Write one entry per screen in the user's language, labeling each image by its variant
-or with `""` for a screen's only shot:
+Keep the screenshots and `gallery.json` in one directory outside the repository. Supported image
+formats are PNG, JPG/JPEG, WebP, and AVIF, with paths resolved relative to `gallery.json`. On
+refresh, update the same manifest to match the requested scope: reuse current shots, replace stale
+ones, and drop obsolete ones. Write one entry per screen in the user's language, labeling each image
+by its variant or with `""` for a screen's only shot:
 
 ```json
 [

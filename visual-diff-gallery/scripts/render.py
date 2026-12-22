@@ -89,7 +89,7 @@ def main() -> None:
                 raise SystemExit(f"Unsupported image: {path}")
             try:
                 raw_bytes = path.read_bytes()
-            except OSError as error:
+            except (OSError, ValueError) as error:
                 raise SystemExit(f"Cannot read image {path}: {error}") from error
             if not raw_bytes:
                 raise SystemExit(f"Empty image: {path}")

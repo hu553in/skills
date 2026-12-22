@@ -28,8 +28,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def expand_path(path):
+    try:
+        return Path(path).expanduser()
+    except RuntimeError as error:
+        raise ValueError(f"Cannot expand path {path}: {error}") from error
+
+
 def read_json(path):
-    with Path(path).expanduser().open(encoding="utf-8") as file:
+    with expand_path(path).open(encoding="utf-8") as file:
         return json.load(file)
 
 
@@ -128,12 +135,11 @@ def canonical(value):
     return json.dumps(visit(value), ensure_ascii=False, sort_keys=True)
 
 
-def differences(left, right):
-    """Paths of all differing values, without the values, which can hold page data.
+def _format_range(start, end):
+    return str(start) if end - start == 1 else f"{start}..{end - 1}"
 
-    Mark indexes in a path follow the sorted mark order that canonical() compares. Paths stop at
-    macro parameters, whose keys can be page data.
-    """
+
+def _compare_adf(left, right, *, align_lists):
     left_text, right_text = canonical(left), canonical(right)
     if left_text == right_text:
         return []
@@ -149,7 +155,38 @@ def differences(left, right):
                 segment = json.dumps(key.replace("~", "~0").replace("/", "~1"))[1:-1]
                 visit(a.get(key, missing), b.get(key, missing), f"{path}/{segment}")
         elif not opaque and isinstance(a, list) and isinstance(b, list):
-            if len(a) != len(b):
+            if align_lists:
+                left_keys = [
+                    json.dumps(item, ensure_ascii=False, sort_keys=True) for item in a
+                ]
+                right_keys = [
+                    json.dumps(item, ensure_ascii=False, sort_keys=True) for item in b
+                ]
+                matcher = difflib.SequenceMatcher(
+                    None, left_keys, right_keys, autojunk=False
+                )
+                for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                    if tag == "equal":
+                        continue
+                    if tag == "insert":
+                        found.append(
+                            f"{path or '/'} (inserted new[{_format_range(j1, j2)}])"
+                        )
+                    elif tag == "delete":
+                        found.append(
+                            f"{path or '/'} (deleted base[{_format_range(i1, i2)}])"
+                        )
+                    elif i2 - i1 == j2 - j1:
+                        for offset in range(i2 - i1):
+                            b_idx, n_idx = i1 + offset, j1 + offset
+                            seg = str(b_idx) if b_idx == n_idx else f"{b_idx}->{n_idx}"
+                            visit(a[b_idx], b[n_idx], f"{path}/{seg}")
+                    else:
+                        found.append(
+                            f"{path or '/'} (replaced base[{_format_range(i1, i2)}] "
+                            f"-> new[{_format_range(j1, j2)}])"
+                        )
+            elif len(a) != len(b):
                 found.append(f"{path or '/'} (length {len(a)} -> {len(b)})")
             else:
                 for index, (x, y) in enumerate(zip(a, b)):
@@ -169,6 +206,15 @@ def differences(left, right):
         return found + ["(nesting too deep to locate the rest)"]
     # The serialized texts differ, so the result must never be empty.
     return found or ["(location unknown)"]
+
+
+def differences(left, right):
+    """Paths of all differing values, without the values, which can hold page data.
+
+    Mark indexes in a path follow the sorted mark order that canonical() compares. Paths stop at
+    macro parameters, whose keys can be page data.
+    """
+    return _compare_adf(left, right, align_lists=False)
 
 
 def summarize(paths, limit=5):
@@ -195,6 +241,10 @@ def transform_adf(value, change):
 
 # Link marks and smart cards whose page title the Cloud editor caches in __confluenceMetadata.
 EDITOR_TITLE_CACHES = frozenset({"link", "inlineCard", "blockCard", "embedCard"})
+# Macro node types whose macroParams can hold editor-added page IDs.
+MACRO_TYPES = frozenset(
+    {"extension", "bodiedExtension", "inlineExtension", "multiBodiedExtension"}
+)
 # Page IDs the Cloud editor adds to a macro's macroParams.
 EDITOR_MACRO_PARAMS = frozenset({"_parentId", "_referencedContentId"})
 
@@ -214,8 +264,11 @@ def without_editor_metadata(value):
         attrs = node.get("attrs")
         if not isinstance(attrs, dict):
             return
-        if node.get("type") in EDITOR_TITLE_CACHES:
+        node_type = node.get("type")
+        if node_type in EDITOR_TITLE_CACHES:
             attrs = node["attrs"] = without(attrs, {"__confluenceMetadata"})
+        if node_type not in MACRO_TYPES:
+            return
         parameters = attrs.get("parameters")
         if not isinstance(parameters, dict):
             return
@@ -262,90 +315,34 @@ MARKS_PATH = re.compile(r"/marks(?:/| |\Z)")
 INLINE_COMMENT_STATUSES = ("open", "reopened", "resolved", "dangling")
 
 
-def _format_range(start, end):
-    return str(start) if end - start == 1 else f"{start}..{end - 1}"
-
-
 def diff_paths(left, right):
     """Detailed changed paths for offline pre-publish review.
 
     Aligns lists with SequenceMatcher so insertions, deletions, or moves do not hide edits
     elsewhere in the list.
     """
-    left_text, right_text = canonical(left), canonical(right)
-    if left_text == right_text:
-        return []
-    found = []
-    missing = object()
+    return _compare_adf(left, right, align_lists=True)
 
-    def visit(a, b, path):
-        opaque = path.endswith("/attrs/parameters")
-        if not opaque and isinstance(a, dict) and isinstance(b, dict):
-            for key in sorted(set(a) | set(b)):
-                segment = json.dumps(key.replace("~", "~0").replace("/", "~1"))[1:-1]
-                visit(a.get(key, missing), b.get(key, missing), f"{path}/{segment}")
-        elif not opaque and isinstance(a, list) and isinstance(b, list):
-            left_keys = [
-                json.dumps(item, ensure_ascii=False, sort_keys=True) for item in a
-            ]
-            right_keys = [
-                json.dumps(item, ensure_ascii=False, sort_keys=True) for item in b
-            ]
-            matcher = difflib.SequenceMatcher(
-                None, left_keys, right_keys, autojunk=False
-            )
-            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-                if tag == "equal":
-                    continue
-                if tag == "insert":
-                    found.append(
-                        f"{path or '/'} (inserted new[{_format_range(j1, j2)}])"
-                    )
-                elif tag == "delete":
-                    found.append(
-                        f"{path or '/'} (deleted base[{_format_range(i1, i2)}])"
-                    )
-                elif i2 - i1 == j2 - j1:
-                    for offset in range(i2 - i1):
-                        b_idx, n_idx = i1 + offset, j1 + offset
-                        seg = str(b_idx) if b_idx == n_idx else f"{b_idx}->{n_idx}"
-                        visit(a[b_idx], b[n_idx], f"{path}/{seg}")
-                else:
-                    found.append(
-                        f"{path or '/'} (replaced base[{_format_range(i1, i2)}] "
-                        f"-> new[{_format_range(j1, j2)}])"
-                    )
-        elif (
-            a is missing
-            or b is missing
-            or json.dumps(a, sort_keys=True) != json.dumps(b, sort_keys=True)
-        ):
-            found.append(path or "/")
 
-    try:
-        visit(json.loads(left_text), json.loads(right_text), "")
-    except RecursionError:
-        return found + ["(nesting too deep to locate the rest)"]
-    return found or ["(location unknown)"]
+def iter_adf_nodes(value):
+    """Yield every ADF node and mark mapping without descending into opaque attrs."""
+    if isinstance(value, dict):
+        yield value
+        for key in ("content", "marks"):
+            yield from iter_adf_nodes(value.get(key))
+    elif isinstance(value, list):
+        for child in value:
+            yield from iter_adf_nodes(child)
 
 
 def annotation_ids(value):
     """Collect annotation mark IDs across ADF content and marks (ignoring opaque attrs)."""
     ids = set()
-
-    def visit(node):
-        if isinstance(node, dict):
-            if node.get("type") == "annotation":
-                attrs = node.get("attrs")
-                if isinstance(attrs, dict) and isinstance(attrs.get("id"), str):
-                    ids.add(attrs["id"])
-            for key in ("content", "marks"):
-                visit(node.get(key))
-        elif isinstance(node, list):
-            for child in node:
-                visit(child)
-
-    visit(value)
+    for node in iter_adf_nodes(value):
+        if node.get("type") == "annotation":
+            attrs = node.get("attrs")
+            if isinstance(attrs, dict) and isinstance(attrs.get("id"), str):
+                ids.add(attrs["id"])
     return ids
 
 
@@ -463,11 +460,7 @@ class Client:
                 )
             seen.add(path)
             payload = self.call(path)
-            if not isinstance(payload, dict):
-                raise ConfluenceError(
-                    f"Invalid {label} pagination payload; response is incomplete"
-                )
-            items = payload.get("results")
+            items = payload.get("results") if isinstance(payload, dict) else None
             if not isinstance(items, list):
                 raise ConfluenceError(
                     f"Invalid {label} pagination payload; response is incomplete"
@@ -484,8 +477,7 @@ class Client:
                     f"Invalid {label} pagination metadata; response is incomplete"
                 )
             if next_link:
-                current_url = urllib.parse.urljoin(self.api, path)
-                next_url = urllib.parse.urljoin(current_url, next_link)
+                next_url = urllib.parse.urljoin(path, next_link)
                 parsed = urllib.parse.urlsplit(next_url)
                 if (
                     (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc)
@@ -565,40 +557,28 @@ def statistics(value):
         "mergedCells": 0,
         "annotation": 0,
     }
-
-    def visit(node):
-        if isinstance(node, dict):
-            kind = node.get("type")
-            if kind in ("mention", "inlineCard", "table", "annotation"):
-                counts[kind] += 1
-            if kind in (
-                "extension",
-                "bodiedExtension",
-                "inlineExtension",
-                "multiBodiedExtension",
-            ):
-                counts["macros"] += 1
-            if kind in ("tableCell", "tableHeader") and any(
-                node.get("attrs", {}).get(span, 1) > 1
-                for span in ("rowspan", "colspan")
+    for node in iter_adf_nodes(value):
+        kind = node.get("type")
+        if kind in ("mention", "inlineCard", "table", "annotation"):
+            counts[kind] += 1
+        if kind in MACRO_TYPES:
+            counts["macros"] += 1
+        if kind in ("tableCell", "tableHeader"):
+            attrs = node.get("attrs")
+            if isinstance(attrs, dict) and any(
+                type(span) is int and span > 1
+                for span in (attrs.get("rowspan"), attrs.get("colspan"))
             ):
                 counts["mergedCells"] += 1
-            # Macro parameters and other attrs are opaque, not an ADF subtree.
-            for key in ("content", "marks"):
-                visit(node.get(key))
-        elif isinstance(node, list):
-            for child in node:
-                visit(child)
-
-    visit(value)
     return counts
 
 
 def cmd_get(client, args):
     page = client.page(args.page_id)
-    out = Path(args.out)
+    out = expand_path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open("x", encoding="utf-8") as file:
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as file:
         json.dump(page, file, ensure_ascii=False, indent=2)
         file.write("\n")
     title = json.dumps(page["title"], ensure_ascii=False)
@@ -625,9 +605,9 @@ def cmd_diff(args):
     new_annotations = annotation_ids(new_adf)
     removed = sorted(base_annotations - new_annotations)
     added = sorted(new_annotations - base_annotations)
-    print("Removed annotation IDs: " + (", ".join(removed) if removed else "none"))
+    print("Removed annotation IDs: " + json.dumps(removed))
     if added:
-        print("Added annotation IDs: " + ", ".join(added))
+        print("Added annotation IDs: " + json.dumps(added))
 
 
 def cmd_comments(client, args):
@@ -737,7 +717,7 @@ def main(argv=None):
     )
     comments = commands.add_parser(
         "comments",
-        help="Read all inline comments for a page across every resolution status",
+        help="Read root inline comments across all resolution statuses",
     )
     put = commands.add_parser("put", help="Publish an authorized edit and verify it")
     check = commands.add_parser("verify", help="Verify the stored page without writing")

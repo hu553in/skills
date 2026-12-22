@@ -17,7 +17,8 @@ also needs `read:comment:confluence`.
 When credentials already belong to a local MCP server, pass its JSON configuration explicitly:
 
 ```bash
-python3 scripts/confluence_adf.py --mcp-config ~/.claude.json get 123456 /tmp/base.json
+SESSION_DIR="$(mktemp -d)"
+python3 scripts/confluence_adf.py --mcp-config ~/.claude.json get 123456 "$SESSION_DIR/base.json"
 ```
 
 This reads `mcpServers.atlassian.env`. Add `--mcp-server SERVER_KEY` before the subcommand for
@@ -41,23 +42,25 @@ disable verification.
 
 ## Commands
 
-Use a fresh scratch directory for each edit. `get` refuses to overwrite an existing snapshot.
+Use a fresh private scratch directory for each edit. `get` creates the snapshot with owner-only
+(`0600`) permissions and refuses to overwrite an existing file.
 
 ```bash
-python3 scripts/confluence_adf.py get 123456 /tmp/edit-session/base.json
-python3 scripts/confluence_adf.py diff /tmp/edit-session/base.json /tmp/edit-session/new.json
+SESSION_DIR="$(mktemp -d)"
+python3 scripts/confluence_adf.py get 123456 "$SESSION_DIR/base.json"
+python3 scripts/confluence_adf.py diff "$SESSION_DIR/base.json" "$SESSION_DIR/new.json"
 python3 scripts/confluence_adf.py comments 123456
-python3 scripts/confluence_adf.py put 123456 /tmp/edit-session/base.json /tmp/edit-session/new.json "Update the requested section"
-python3 scripts/confluence_adf.py verify 123456 /tmp/edit-session/base.json /tmp/edit-session/new.json
+python3 scripts/confluence_adf.py put 123456 "$SESSION_DIR/base.json" "$SESSION_DIR/new.json" "Update the requested section"
+python3 scripts/confluence_adf.py verify 123456 "$SESSION_DIR/base.json" "$SESSION_DIR/new.json"
 ```
 
 `get` creates missing parent directories and saves the site, page ID, title, status, published
 version, native ADF, and appearance property values and versions. `diff` runs offline without
-credentials, aligns list insertions and deletions, and lists all changed paths and removed
-annotation IDs (mark indexes follow sorted mark order, not file order). `comments` reads inline
-comments across all four resolution statuses. `diff`, `put`, and `verify` accept a complete ADF
-document or a JSON object containing it under `adf` as the new file. Use the original snapshot as
-the baseline; older snapshots without site identity need a fresh `get`.
+credentials, aligns list insertions and deletions, and reports changed paths or replacement ranges
+and removed annotation IDs (mark indexes follow sorted mark order, not file order). `comments` reads
+root inline comments across all four resolution statuses. `diff`, `put`, and `verify` accept a
+complete ADF document or a JSON object containing it under `adf` as the new file. Use the original
+snapshot as the baseline; older snapshots without site identity need a fresh `get`.
 
 `put` rejects a changed baseline or an accessible divergent draft, preserves the current title, and
 submits the next published version. If the draft read fails, it stops before publication rather than

@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import posixpath
 import subprocess
 import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import strictyaml
 import yaml
 from markdown_it import MarkdownIt
 from skills_ref.validator import validate_metadata
@@ -26,18 +28,18 @@ GIT_LOCAL_ENV_VARS = frozenset(
 )
 
 
-def load_yaml(path: Path) -> Any:
-    with path.open(encoding="utf-8") as file:
-        return yaml.safe_load(file)
-
-
 def require_text(value: Any, path: Path, field: str) -> None:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{path}: {field} must be a non-empty string")
 
 
 def validate_agent_metadata(path: Path) -> None:
-    metadata = load_yaml(path)
+    raw = path.read_text(encoding="utf-8")
+    try:
+        strictyaml.dirty_load(raw, allow_flow_style=True)
+        metadata = yaml.safe_load(raw)
+    except (strictyaml.YAMLError, yaml.YAMLError) as error:
+        raise ValueError(f"{path}: {error}") from error
     if not isinstance(metadata, dict):
         raise TypeError(f"{path}: agent metadata must be a mapping")
     if "interface" not in metadata:
@@ -51,9 +53,6 @@ def validate_agent_metadata(path: Path) -> None:
 
 
 def split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
-    # skills_ref.parser.parse_frontmatter splits on "---" anywhere in the text, which truncates
-    # descriptions containing "---", so we parse line-delimited frontmatter and pass the mapping
-    # to skills_ref.validator.validate_metadata.
     lines = path.read_text(encoding="utf-8").splitlines()
     if not lines or lines[0] != "---":
         raise ValueError(f"{path}: missing YAML frontmatter")
@@ -61,7 +60,13 @@ def split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
         end = lines.index("---", 1)
     except ValueError as error:
         raise ValueError(f"{path}: incomplete YAML frontmatter") from error
-    metadata = yaml.safe_load("\n".join(lines[1:end]) + "\n")
+    raw_yaml = "\n".join(lines[1:end]) + "\n"
+    try:
+        # StrictYAML rejects duplicate keys and anchors; PyYAML preserves typed scalars.
+        strictyaml.load(raw_yaml)
+        metadata = yaml.safe_load(raw_yaml)
+    except (strictyaml.YAMLError, yaml.YAMLError) as error:
+        raise ValueError(f"{path}: {error}") from error
     if not isinstance(metadata, dict):
         raise TypeError(f"{path}: frontmatter must be a mapping")
     return metadata, "\n".join(lines[end + 1 :])
@@ -110,6 +115,35 @@ def list_reference_files(references_dir: Path) -> list[Path]:
     )
 
 
+def extract_readme_links(text: str) -> set[tuple[str, str]]:
+    links: set[tuple[str, str]] = set()
+
+    def walk(tokens: list[Any]) -> None:
+        idx = 0
+        while idx < len(tokens):
+            token = tokens[idx]
+            if token.type == "link_open":
+                raw = token.attrGet("href")
+                label_parts: list[str] = []
+                idx += 1
+                while idx < len(tokens) and tokens[idx].type != "link_close":
+                    child = tokens[idx]
+                    if child.type in ("text", "code_inline"):
+                        label_parts.append(child.content)
+                    idx += 1
+                if raw:
+                    parsed = urllib.parse.urlsplit(raw)
+                    if not parsed.scheme and not parsed.netloc and parsed.path:
+                        norm = posixpath.normpath(urllib.parse.unquote(parsed.path))
+                        links.add(("".join(label_parts).strip(), norm))
+            elif token.type != "image" and token.children:
+                walk(token.children)
+            idx += 1
+
+    walk(MARKDOWN.parse(text))
+    return links
+
+
 def extract_relative_links(text: str) -> list[str]:
     targets: list[str] = []
 
@@ -124,7 +158,7 @@ def extract_relative_links(text: str) -> list[str]:
                 parsed = urllib.parse.urlsplit(raw)
                 if not parsed.scheme and not parsed.netloc and parsed.path:
                     targets.append(urllib.parse.unquote(parsed.path))
-            if token.children:
+            if token.type != "image" and token.children:
                 walk(token.children)
 
     walk(MARKDOWN.parse(text))
@@ -145,6 +179,10 @@ def validate_skill_links(skill_file: Path, body: str) -> None:
         resolved_doc = doc.resolve()
         links: set[Path] = set()
         for target in extract_relative_links(text):
+            if target.startswith("/") or os.path.isabs(target):
+                raise ValueError(
+                    f"{doc}: relative link {target!r} must not be absolute"
+                )
             resolved_target = (doc.parent / target).resolve()
             if not resolved_target.is_relative_to(skill_dir):
                 raise ValueError(
@@ -188,15 +226,18 @@ def main() -> None:
             f"unknown={sorted(set(grouped) - skills)}"
         )
 
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme_links = extract_readme_links(
+        (ROOT / "README.md").read_text(encoding="utf-8")
+    )
     for path in skill_files:
         slug = path.parent.name
         metadata, body = split_frontmatter(path)
         errors = validate_metadata(metadata, path.parent)
         if errors:
             raise ValueError(f"{path}: {'; '.join(errors)}")
-        if f"[`{slug}`]" not in readme:
-            raise ValueError(f"README.md does not list {slug}")
+        expected_target = f"{slug}/SKILL.md"
+        if (slug, expected_target) not in readme_links:
+            raise ValueError(f"README.md does not link {slug} to {expected_target}")
         validate_skill_links(path, body)
 
         agent_metadata = path.parent / "agents/openai.yaml"

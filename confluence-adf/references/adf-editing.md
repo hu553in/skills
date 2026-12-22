@@ -87,7 +87,6 @@ still targets the intended text. When editing annotated text:
    resolution statuses (`open`, `reopened`, `resolved`, `dangling`). Otherwise run
    `comments PAGE_ID` through the helper (scoped tokens also need `read:comment:confluence`; see
    [helper usage](helper-usage.md)).
-
 2. Match each comment's `properties.inlineMarkerRef` to an annotation mark's `attrs.id`, and note
    its `resolutionStatus`. The marks in `base.json`, not the fetched comments, decide what to keep:
    a comment missing from the fetch still has an anchor to preserve.

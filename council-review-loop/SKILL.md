@@ -1,91 +1,111 @@
 ---
 name: council-review-loop
-description:
-  Run a council review loop with at least two independent reviewer models and one lead who verifies
-  findings and applies fixes until two consecutive clean rounds and a passing gate on one snapshot.
+description: Run independent reviews and fixes only when the owner requests a council review loop.
 ---
 
 # Council review loop
 
-## Start
+## Set up
 
-Run only when the owner asks for the loop. Stop immediately on request. You lead and make the fixes
-in the working tree. Preserve unrelated changes. Leave the Git index, commits, and remotes untouched
-unless explicitly asked.
+Stop on request. Preserve unrelated work. Leave the Git index, commits, and remotes untouched unless
+explicitly authorized.
 
-Use the owner's scope, by default the commits under review plus all uncommitted changes. Include
-every loop fix. The snapshot is the working-tree content in scope, including non-ignored untracked
-files, so staging alone changes nothing. Recheck its hash before counting a round or gate and
-restart with zero clean rounds and no gate result if the snapshot changed.
+Honor the owner's model assignments and delegation. If several permitted assignments remain, ask
+once for all unresolved roles using role criteria (strongest lead, two strongest distinct reviewers,
+and optional lighter models for bounded mechanical edits under quota pressure). List available host
+models only as an unranked menu. Never invent rankings. Skip benchmark searches unless requested.
 
-Keep one scratch file per loop outside the repository. Record the scope, base commit, initial lines
-added and deleted against the base (count untracked text as added), snapshot hash and command, clean
-count, actual models and outcome per round, batches, and gate result. Keep one entry per cause with
-the decision, reason, and each attempt's round, location, and approach. Update after every round,
-batch, and gate. Hand off the path and read the file first on resume.
+Pin the base commit and scope. Default to the reviewed commits plus all uncommitted changes. Include
+every fix. Run [the state helper](scripts/council_state.py) via
+`python3 <skill-dir>/scripts/council_state.py BASE hash [-- PATH ...]` for the current snapshot `H`,
+with optional `-- PATH ...` as literal repository-relative paths. Staging or unstaging preserves `H`
+when the effective content, file modes, and reviewed file set stay the same. Without Python, require
+equivalent snapshot and Delta evidence or stop incomplete.
 
-## Review each round
+Keep one private scratch directory outside the repo. Log scope, command, phase, hashes, round IDs,
+actual models, coverage, decisions, queue, edits, and checks. Resume from it. Count each round ID
+once. Check `H` on resume, before edits, around reviews and checks, and at finish. On unexpected
+drift, scope changes, or lost evidence, discard credit and the queue, preserve history, and restart
+at Fast.
 
-Give fresh reviewers the same snapshot, goal, scope, prior decisions and reasons, fixes, and
-relevant installed review skills. Reviewers work independently, make no edits, and may run targeted
-checks only. Keep reports separate until all finish.
+## Judge findings and fixes
 
-Require complete reviews from at least two distinct models actually run, allowed by the owner and
-host. Keep completed reviews from this round for this snapshot. Retry each missing review needed for
-quorum once within those limits with a fresh reviewer. Without quorum, stop incomplete and report
-the gap.
+Apply the same skepticism to every finding and patch, regardless of model or role, including your
+own. A real defect can have a bad proposed fix. Group by cause. Try to disprove each claim against
+the contract, safeguards, installed code, or a reproduction. Judge the remedy separately. Record
+evidence, decision, and cost. Reopen a decision only when new evidence defeats its rationale.
 
-- Inspect the whole scope every round, including fixes, deletions, tests, docs, and comments. Trace
-  callers, renames, wiring, shared owners, persisted data, versions, trust boundaries, races, and
-  failure paths.
-- Compare UI with the design system and sibling screens even without CSS changes. Check copy,
-  spacing, layout, loading, Suspense boundaries, fallbacks, errors, empty states, and focus.
-- Flag regressions, duplication, needless complexity, replaceable custom code, and tests that cannot
-  fail on real defects. Review how prior decisions were implemented. Reopen a decision only with
-  evidence that defeats its reason.
-- Check existing safeguards. Prove each finding with real code, installed library source, or a run.
-  Cite precedent for standards. Give each finding's location, reachable scenario, impact, whether
-  new or pre-existing, proof, and smallest fix. Name coverage gaps. Zero findings is valid.
+- **P0-P2** covers proven in-scope defects, including pre-existing ones and supported inputs without
+  callers. Include behavior, accessibility, design standards, security, integrity, and test coverage
+  or reliability. Fix by default. Allow `Won't fix` for minor risks only when the simplest viable
+  repair's complexity, fragility, or blast radius clearly outweighs user impact. Record residual
+  harm. Refer material trade-offs to the owner. Report out-of-scope issues. Resolve uncertainty
+  before counting results.
+- **P3+** covers worthwhile cleanup that preserves contracts, exercised states, and assertions in
+  combination. A declined defect stays a defect. No decline waives a required check.
 
-## Decide and fix
+Fix the first wrong decision at its shared owner across all in-scope instances. Preserve sibling
+contracts. Prefer deletion or simplification, then native APIs or stdlib, installed dependencies
+verified against their actual docs and API, existing project helpers, then a maintained new library.
+Weigh added bundle size, transitive dependencies, and upkeep against fragile logic removed. Justify
+custom code or a costly decline against the simplest viable alternative.
 
-Finish investigating before deciding. Verify each decision against code or a run, including declines
-and deletions. Group findings by root cause. Choose **Fix now** for every in-scope instance or
-**Won't fix** with the reason and cost to users.
+Stop extending an approach when the original case still fails, a sibling breaks, or a branch would
+compensate for an earlier patch, even after a rename. Identify the assumption the counterexample
+disproves. Show how a replacement covers every known case before editing again, or stop incomplete
+with evidence and options.
 
-Fix material in-scope defects, including pre-existing ones, security and integrity failures, broken
-or degraded flows, and UI departures from the design system or sibling screens. Decline nits unless
-the owner asked for cleanup, in which case decide each repeated pattern as a whole. Report
-out-of-scope findings. Edit outside scope only to fix a proven in-scope cause at its shared owner.
+Stop extending a component when successive fixes across rounds make it disproportionately complex
+for its role. Simplify or replace it if you can eliminate the excess complexity while preserving the
+full contract. Otherwise, show the owner the combined cost and the harm prevented. Wait for the
+owner to decide whether to accept the cost, narrow the contract, or replace or remove the component.
 
-Before writing custom code or declining a costly fix, try deletion or simplification first, then
-native APIs or the standard library, a project helper, and finally a maintained library, even one
-not installed. Fix each cause once at its shared owner. Rethink that owner when patches cluster.
-Preserve each sibling's contract, such as `<button>` versus `<span role="button">`.
+Delegate only bounded edits with clear ownership and acceptance checks. Inspect every batch and
+affected contract yourself. Verify behavior on affected runtimes and browsers. Resolve conflicting
+results with uncached checks and show that relevant tests catch the defect.
 
-Count all edits from one round or gate, including automatic edits and repairs, as one batch. Count
-every attempt per cause, even within a batch. Replace failed approaches. Stop before a third attempt
-on one cause or a fourth batch overall. Report unresolved causes and what to cut.
+## Review independently
 
-Read guarding tests and comments before editing. Reproduce failures when possible. Keep tests
-minimal and behavioral. Run targeted checks across affected consumers on the real runtime (including
-affected browser engines for UI). For stale or contradictory results, rerun uncached and verify the
-test fails with the fix broken.
+Give fresh read-only reviewers the same snapshot, scope, goal, fixes, and reasoned decisions. Allow
+targeted checks only. Keep reports separate until everyone finishes. Each reviewer must cover the
+entire round even after finding defects. For large diffs, use `manifest` in opposite orders
+(`manifest` and `manifest --reverse` for Full; `manifest --since-s DIR --expect-s S` and
+`manifest --since-s DIR --expect-s S --reverse` for Delta) and swap directions on the second Full.
+Require covered IDs and gaps. Incomplete coverage cannot count.
 
-After each batch, reread the full diff against the base. Justify each new file, mock, script,
-dependency, or binary asset in its cause's entry. If growth in added lines exceeds the original diff
-size (initial additions plus deletions), justify the growth in the scratch file. Simplify or undo
-unjustified work by hand even when tests pass. Start a fresh round.
+Trace callers, siblings, wiring, data, races, trust boundaries, and failures. Compare UI states,
+copy, layout, and focus with the design system and sibling screens. Challenge tests, duplication,
+and custom code. Report location, scenario, impact, origin, proof, and smallest fix. Zero findings
+is valid.
 
-## Finish
+Require complete reports from at least two distinct authorized models per round on one hash. Keep
+valid reports. Retry each missing review once with a fresh reviewer. Stop incomplete without quorum.
 
-A clean round changes nothing and leaves no **Fix now** findings.
+## Run the loop
 
-After the first clean round on each snapshot, run the full project gate (build, full suites, and
-end-to-end tests), one heavy job at a time. Investigate failures and tests that pass only on retry,
-and send defects through the same triage. The gate passes only when every required check ran and
-every remaining failure is proven identical on the base and outside scope. If a required check
-cannot run or a blocker cannot be fixed, stop incomplete and report the gap.
+Start at Fast. A round that confirms any new P0-P2 never earns clean credit, even if declined. When
+fixing a P0-P2, include applicable queued cleanup. After every edit batch, including automatic
+edits, discard Delta and Gate and return to Fast. Retain the Full pair only across proven P3+ edits;
+any edit before the pair resets the Full count to zero.
 
-Finish after two consecutive clean rounds and a passing gate on the same snapshot. Report the
-snapshot, rounds, models, fixes, all declines and reasons, checks, gaps, and scratch file path.
+1. **Fast.** Run type checks, lint, affected tests, and known flaky cases. Reuse passes on identical
+   inputs. Without a Full pair, go to Full. With a pair, go to Gate if `H` equals `S`, otherwise
+   Delta.
+2. **Full.** Review every change, including deletions, renames, tests, docs, and comments. Queue
+   accepted P3+ without editing. Require two complete blocker-free rounds on one hash to catch
+   single-pass omissions. Save that hash as `S` with `hash --save-s DIR` and enter Polish.
+3. **Polish.** Recheck and apply the queue together. With changes, return to Fast; with no changes,
+   go to Gate.
+4. **Delta.** Review all of `diff-since-s DIR --expect-s S` and affected contracts. Complete
+   unfinished accepted work. Defer new optional ideas to the report. One complete blocker-free round
+   without edits leads to Gate.
+5. **Gate.** Run the full build, suites, and end-to-end checks serially on `H`.
+
+Investigate failures and retry-only passes. Retry interrupted jobs on unchanged inputs. Fix pure
+formatting as P3+. Exempt only failures proven identical on the base and outside scope. Stop
+incomplete on unresolved blockers, missing required checks, or missing owner decisions.
+
+Finish only after two clean Full rounds on `S`, a clean Delta when `H` differs, and a passing Gate
+on `H`. Report hashes, rounds, models, fixes, declines with reasons, checks, exceptions, gaps, and
+the log path. Ask which remaining optional changes to apply and offer to remove the scratch
+directory.

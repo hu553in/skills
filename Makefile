@@ -3,8 +3,8 @@
 SHELL := /bin/bash -euo pipefail
 
 RUFF := uv tool run --exclude-newer 3d ruff
-UV_PYTHON := uv run --exclude-newer 3d --with pyyaml --with skills-ref --with markdown-it-py python
-PYTHON_FILES := scripts/*.py $(wildcard */scripts/*.py)
+RUN_PYTHON := uv run --exclude-newer 3d --with pyyaml --with strictyaml --with skills-ref --with markdown-it-py python
+PYTHON_FILES := $(wildcard scripts/*.py */scripts/*.py)
 
 .PHONY: lint
 lint:
@@ -20,11 +20,11 @@ lint-fix:
 
 .PHONY: test
 test:
-	$(UV_PYTHON) -m unittest discover -s scripts
+	$(RUN_PYTHON) -m unittest discover -s scripts
 
 .PHONY: check-skills
 check-skills:
-	$(UV_PYTHON) scripts/check_skills.py
+	$(RUN_PYTHON) scripts/check_skills.py
 
 .PHONY: check-config
 check-config:

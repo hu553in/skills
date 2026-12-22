@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import ssl
+import stat
 import sys
 import threading
 import unittest
@@ -85,9 +86,7 @@ DOCUMENT = {
 
 class HelperTests(unittest.TestCase):
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
         self.state = SimpleNamespace(
             document=copy.deepcopy(DOCUMENT),
             version=17,
@@ -276,19 +275,23 @@ class HelperTests(unittest.TestCase):
                 )
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(
+            target=self.server.serve_forever,
+            kwargs={"poll_interval": 0.01},
+            daemon=True,
+        ).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         # Keep loopback HTTP requests isolated from ambient shell or OS proxy settings.
-        proxy_patch = patch.object(adf.urllib.request, "getproxies", return_value={})
-        proxy_patch.start()
-        self.addCleanup(proxy_patch.stop)
+        self.enterContext(
+            patch.object(adf.urllib.request, "getproxies", return_value={})
+        )
         self.client = adf.Client(
             f"http://127.0.0.1:{self.server.server_port}/wiki", "Basic test-only"
         )
-        client_patch = patch.object(adf, "load_client", return_value=self.client)
-        self.load_client = client_patch.start()
-        self.addCleanup(client_patch.stop)
+        self.load_client = self.enterContext(
+            patch.object(adf, "load_client", return_value=self.client)
+        )
         self.base = self.root / "base.json"
         self.new = self.root / "new.json"
         self.assertEqual(self.run_command("get", "123", str(self.base))[0], 0)
@@ -521,6 +524,13 @@ class HelperTests(unittest.TestCase):
         self.state.draft = copy.deepcopy(self.state.document)
         self.state.draft["content"][2]["attrs"]["parameters"]["_parentId"] = "456"
         with self.assertRaisesRegex(adf.ConfluenceError, "/content/2/attrs/parameters"):
+            self.client.check_draft("123", current)
+        # Unknown/future nodes keep opaque macroParams untouched even for _parentId.
+        self.state.draft = copy.deepcopy(self.state.document)
+        self.state.draft["content"][4]["attrs"]["parameters"] = {
+            "macroParams": {"_parentId": {"value": "456"}}
+        }
+        with self.assertRaisesRegex(adf.ConfluenceError, "/content/4/attrs/parameters"):
             self.client.check_draft("123", current)
 
     def test_link_metadata_does_not_hide_a_changed_link_target_in_the_draft(self):
@@ -915,13 +925,49 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("mismatch is limited to page-link titles", output)
 
-    def test_get_prints_site_and_creates_parent_directories(self):
+    def test_get_prints_site_creates_parent_directories_with_private_mode(self):
         nested = self.root / "nested/session/base.json"
         code, output, error = self.run_command("get", "123", str(nested))
         self.assertEqual((code, error), (0, ""))
         self.assertTrue(nested.is_file())
+        if os.name == "posix":
+            self.assertEqual(stat.S_IMODE(nested.stat().st_mode), 0o600)
         self.assertIn(self.client.site, output)
         self.assertEqual(self.run_command("get", "123", str(nested))[0], 1)
+
+        # Tilde paths expand consistently across get and subsequent offline diff (cross-platform).
+        fake_home = self.root / "fake-home"
+        fake_home.mkdir()
+        with patch.dict(
+            os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}
+        ):
+            code, _, error = self.run_command("get", "123", "~/private/base.json")
+            self.assertEqual((code, error), (0, ""))
+            self.assertTrue((fake_home / "private/base.json").is_file())
+            diff_code, diff_out, diff_err = self.run_command(
+                "diff", "~/private/base.json", "~/private/base.json"
+            )
+            self.assertEqual((diff_code, diff_err), (0, ""))
+            self.assertIn("No ADF differences.", diff_out)
+
+        # Unresolvable ~user paths report clean CLI errors on all platforms.
+        with patch.object(
+            Path,
+            "expanduser",
+            side_effect=RuntimeError("Could not determine home directory."),
+        ):
+            for cmd in (
+                ("get", "123", "~nonexistent_council_user_xyz/base.json"),
+                (
+                    "diff",
+                    "~nonexistent_council_user_xyz/base.json",
+                    str(self.new),
+                ),
+            ):
+                with self.subTest(cmd=cmd):
+                    code, _, error = self.run_command(*cmd)
+                    self.assertEqual(code, 1)
+                    self.assertIn("Cannot expand path", error)
 
     def test_comments_fetches_all_statuses_paginates_under_gateway_and_validates_payload(
         self,
@@ -1028,10 +1074,39 @@ class HelperTests(unittest.TestCase):
         self.assertNotIn("...", output)
         self.assertIn("/content/0/content/0/text", output)
         self.assertIn("/content/4/attrs/opaque", output)
-        self.assertIn("Removed annotation IDs: comment-23", output)
+        self.assertIn('Removed annotation IDs: ["comment-23"]', output)
         self.assertIn("mark indexes follow sorted mark order, not file order", output)
         self.assertNotIn("opaque-id", output)
         self.assertEqual(self.state.requests, [])
+
+        # Annotation IDs containing newlines, commas, or "none" stay unambiguous JSON arrays.
+        for special_id, expected in (
+            (
+                "comment-1\nRemoved annotation IDs: []",
+                'Removed annotation IDs: ["comment-1\\nRemoved annotation IDs: []"]',
+            ),
+            ("none", 'Removed annotation IDs: ["none"]'),
+            ("id1, id2", 'Removed annotation IDs: ["id1, id2"]'),
+        ):
+            with self.subTest(special_id=special_id):
+                injected_base = copy.deepcopy(DOCUMENT)
+                injected_base["content"][1]["content"][1]["marks"][1]["attrs"]["id"] = (
+                    special_id
+                )
+                self.base.write_text(json.dumps(injected_base), encoding="utf-8")
+                code, output, error = self.run_command(
+                    "diff", str(self.base), str(self.new)
+                )
+                self.assertEqual((code, error), (0, ""))
+                self.assertIn(expected, output)
+                self.assertEqual(
+                    sum(
+                        line.startswith("Removed annotation IDs:")
+                        for line in output.splitlines()
+                    ),
+                    1,
+                )
+        self.base.write_text(json.dumps(DOCUMENT), encoding="utf-8")
 
         reordered = copy.deepcopy(DOCUMENT)
         reordered["content"][1]["content"][1]["marks"].reverse()
@@ -1039,7 +1114,7 @@ class HelperTests(unittest.TestCase):
         code, output, error = self.run_command("diff", str(self.base), str(self.new))
         self.assertEqual((code, error), (0, ""))
         self.assertIn("No ADF differences.", output)
-        self.assertIn("Removed annotation IDs: none", output)
+        self.assertIn("Removed annotation IDs: []", output)
 
         # Insertion before an untouched table plus an unrelated edit after it.
         inserted = copy.deepcopy(DOCUMENT)
@@ -1209,6 +1284,17 @@ class HelperTests(unittest.TestCase):
                 "annotation": 1,
             },
         )
+        # Null attrs or non-integer span values on a stored tableCell never break diagnostics.
+        malformed_cells = copy.deepcopy(DOCUMENT)
+        malformed_cells["content"][3]["content"][0]["content"] = [
+            {"type": "tableCell", "attrs": None, "content": []},
+            {
+                "type": "tableHeader",
+                "attrs": {"colspan": "2", "rowspan": True},
+                "content": [],
+            },
+        ]
+        self.assertEqual(adf.statistics(malformed_cells)["mergedCells"], 0)
 
     def test_rejects_non_adf_input_before_requests(self):
         for value in (

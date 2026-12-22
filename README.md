@@ -8,8 +8,8 @@ Personal reusable agent skills.
 ## Code review
 
 - [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which independent reviewer
-  models inspect the full change each round and one lead verifies and applies fixes until two
-  consecutive clean rounds and a passing gate on the same snapshot.
+  models inspect changes each round and one lead challenges findings and fixes until two clean Full
+  rounds, a clean Delta when polish changes the snapshot, and a passing Gate.
 - [`visual-diff-gallery`](visual-diff-gallery/SKILL.md): builds one self-contained dark HTML
   screenshot gallery of visible UI changes or requested screens and states, with short captions.
 
@@ -35,8 +35,9 @@ Personal reusable agent skills.
 ## Requirements
 
 - Bun for installing skills
-- Python 3.10 or newer for the visual diff gallery and Confluence helpers. Confluence credentials
-  and API usage are documented in [`confluence-adf`](confluence-adf/references/helper-usage.md).
+- Python 3.10 or newer for the council review loop, visual diff gallery, and Confluence helpers,
+  plus Git for the council review loop helper. Confluence credentials and API usage are documented
+  in [`confluence-adf`](confluence-adf/references/helper-usage.md).
 
 ## Install
 
@@ -47,12 +48,12 @@ bunx skills add hu553in/skills
 Invoke an installed skill by name when the workflow applies:
 
 ```text
-Use $council-review-loop to review and fix this change until two clean rounds and a passing gate.
+Use $council-review-loop to review and fix this change until it meets the skill completion criteria.
 ```
 
 ## Development
 
-Requires Make, Bun, `uv`, `lefthook`, `actionlint`, and `cog`.
+Requires Make, Bun, `uv`, Python 3.11 or newer, `lefthook`, `actionlint`, and `cog`.
 
 ```bash
 lefthook install

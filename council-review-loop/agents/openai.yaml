@@ -1,6 +1,6 @@
 interface:
   display_name: 'Council review loop'
-  short_description: 'Review and fix until two clean rounds and a passing gate'
+  short_description: 'Independent multi-model reviews, fixes, and gate'
   default_prompt:
-    'Use $council-review-loop to review and fix this change until two clean rounds and a passing
-    gate.'
+    'Use $council-review-loop to review and fix this change until it meets the skill completion
+    criteria.'

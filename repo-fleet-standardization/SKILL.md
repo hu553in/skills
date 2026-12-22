@@ -15,17 +15,17 @@ Record the repositories, refs, exclusions, and existing decisions. Include linke
 request. Read each repository's instructions and status. For a narrow request, follow the named
 files and their consumers.
 
-For a full pass, inventory tracked and unignored new paths with
+For a full pass, inventory tracked and unignored new paths from each repository root with
 `git ls-files --cached --others --exclude-standard -z`. Include hidden and nested files. During diff
 review, read staged and unstaged diffs separately, including deletions and renames. Use the
 requested base for committed changes.
 
-Assign each path a file type or a reason for exclusion. Cover docs and demos, Git config, ignore
-rules, hooks, governance, dependencies, tool and test config, scripts, build and packaging, CI and
-release, and deployment. Check for expected files that are missing. Track each repository and file
-type as checked, not applicable, blocked, or excluded. Mark a cell checked only after inspecting
-every in-scope path in it. Record evidence or a reason and reconcile the matrix with the inventory
-before closing the pass.
+For a full pass, assign each path a file type or a reason for exclusion. Cover docs and demos, Git
+config, ignore rules, hooks, governance, dependencies, tool and test config, scripts, build and
+packaging, CI and release, and deployment. Check for expected files that are missing. Track each
+repository and file type as checked, not applicable, blocked, or excluded. Mark a cell checked only
+after inspecting every in-scope path in it. Record evidence or a reason and reconcile the matrix
+with the inventory before closing the pass.
 
 ## 2. Compare the fleet
 

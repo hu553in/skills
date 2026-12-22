@@ -138,6 +138,8 @@ class RenderGalleryTests(unittest.TestCase):
             output.write_text("existing", encoding="utf-8")
             for filename, expected in [
                 ("missing.png", "Cannot read image"),
+                ("bad\x00name.png", "Cannot read image"),
+                ("\ud800.png", "Cannot read image"),
                 ("empty.png", "Empty image"),
                 ("notes.txt", "Unsupported image"),
                 ("shot.png.gz", "Unsupported image"),
