@@ -5,40 +5,45 @@
 
 Personal reusable agent skills.
 
+## Engineering
+
+- [`t3-poteto-with-salt`](t3-poteto-with-salt/SKILL.md) starts new work or finishes an existing
+  change with t3-pstack. It looks for simpler solutions, requires independent review of every
+  change, and checks the final result against the request.
+
 ## Code review
 
-- [`council-review-loop`](council-review-loop/SKILL.md): a review loop in which independent reviewer
-  models inspect changes each round and one lead challenges findings and fixes until two clean Full
-  rounds, a clean Delta when polish changes the snapshot, and a passing Gate.
-- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md): builds one self-contained dark HTML gallery
+- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md) builds one self-contained dark HTML gallery
   of visible UI changes or requested screens and states, using screenshots and short videos with
   short captions.
 
 ## Repository hygiene
 
-- [`repo-fleet-standardization`](repo-fleet-standardization/SKILL.md): read-only audits and cleanup
-  on request for docs, tooling config, dependency automation, and GitHub metadata across related
-  repositories.
+- [`repo-fleet-standardization`](repo-fleet-standardization/SKILL.md) audits docs, tooling config,
+  dependency automation, and GitHub metadata across related repositories. It makes changes only on
+  request.
 
 ## Writing
 
-- [`poke-talking`](poke-talking/SKILL.md): terse, candid, peer-to-peer communication inspired by
+- [`poke-talking`](poke-talking/SKILL.md) uses a terse, candid, peer-to-peer style inspired by
   [Poke](https://poke.com/docs) from The Interaction Company of California, with matched tone and
   register.
-- [`shkya`](shkya/SKILL.md): Russian replies built from context-appropriate ШКЯ expressions while
+- [`shkya`](shkya/SKILL.md) replies in Russian with context-appropriate ШКЯ expressions while
   preserving the full meaning, for one turn by default or the current conversation on request.
 
 ## Integrations
 
-- [`confluence-adf`](confluence-adf/SKILL.md): edit existing Confluence Cloud pages through native
-  ADF, preserve unrelated rich content, and verify the saved version and page appearance.
+- [`confluence-adf`](confluence-adf/SKILL.md) edits existing Confluence Cloud pages through native
+  ADF, preserves unrelated rich content, and verifies the saved version and page appearance.
 
 ## Requirements
 
 - Bun for installing skills
-- Python 3.10 or newer for the council review loop, visual diff gallery, and Confluence helpers,
-  plus Git for the council review loop helper. Confluence credentials and API usage are documented
-  in [`confluence-adf`](confluence-adf/references/helper-usage.md).
+- [T3 Code](https://t3.codes/) with [t3-pstack](https://github.com/chhoumann/t3-pstack) for
+  `t3-poteto-with-salt`, plus Git for its worktree snapshot helper
+- Python 3.10 or newer for the snapshot, visual diff gallery, and Confluence helpers. Confluence
+  credentials and API usage are documented in
+  [`confluence-adf`](confluence-adf/references/helper-usage.md).
 
 ## Install
 
@@ -49,7 +54,7 @@ bunx skills add hu553in/skills
 Invoke an installed skill by name when the workflow applies:
 
 ```text
-Use $council-review-loop to review and fix this change until it meets the skill completion criteria.
+Use $t3-poteto-with-salt to complete this task and verify the result.
 ```
 
 ## Development

@@ -3,9 +3,14 @@
   "notGrouped": "bottom",
   "groupings": [
     {
+      "title": "Engineering",
+      "description": "Plan, implement, and verify software changes.",
+      "skills": ["t3-poteto-with-salt"]
+    },
+    {
       "title": "Code review",
-      "description": "Review code changes in council rounds or inspect UI changes in screenshots and short videos.",
-      "skills": ["council-review-loop", "visual-diff-gallery"]
+      "description": "Review changes for defects, regressions, and consistency with project standards.",
+      "skills": ["visual-diff-gallery"]
     },
     {
       "title": "Repository hygiene",
