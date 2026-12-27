@@ -1,8 +1,14 @@
 # Managed sources
 
-Read the generator or sync manifest to identify each source and the files and repositories it owns.
-Change the source and update its copies through the existing mechanism. If the source is outside
-scope, report the needed change there. Make direct edits to managed copies only on request.
+Identify the source, the files or sections it owns, and every consumer. Compare the destinations
+with the requested targets in both directions. Check for missing entries, stale destinations, and
+paths that resolve to the same copy. For shared blocks, distinguish older versions from unrelated
+local instructions. Preserve local sections and formatter directives.
 
-Limit sync writes to authorized paths. Generate and check every affected variant for its format and
-the behavior downstream users expect. Record variants you could not verify.
+Change the source and use the existing sync mechanism only for authorized paths. If the source is
+outside scope, report the needed change there. Edit managed copies directly only on request.
+
+Check each affected variant after formatting. Verify that a source change reaches the output and
+that a second sync produces no further changes. If a drift check exists, try a stale copy in
+isolation. For release-time generation, render a sample and run the receiving project's checks on
+it. Record variants you could not verify.

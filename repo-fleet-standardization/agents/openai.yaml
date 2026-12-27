@@ -1,5 +1,4 @@
 interface:
   display_name: 'Repo fleet standardization'
-  short_description: 'Docs, tooling, and metadata cleanup'
-  default_prompt:
-    'Use $repo-fleet-standardization to audit docs, tooling, and metadata across these repositories.'
+  short_description: 'Check repository tooling and CI against fleet conventions'
+  default_prompt: 'Use $repo-fleet-standardization to audit this repository against its peers.'

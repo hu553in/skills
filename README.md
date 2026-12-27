@@ -19,9 +19,9 @@ Personal reusable agent skills.
 
 ## Repository hygiene
 
-- [`repo-fleet-standardization`](repo-fleet-standardization/SKILL.md) audits docs, tooling config,
-  dependency automation, and GitHub metadata across related repositories. It makes changes only on
-  request.
+- [`repo-fleet-standardization`](repo-fleet-standardization/SKILL.md) compares a repository, a diff,
+  or a fleet against shared conventions. It traces checks from source files through CI and verifies
+  docs, releases, deployment, and metadata. It makes changes only on request.
 
 ## Writing
 
