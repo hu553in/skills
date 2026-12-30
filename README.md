@@ -7,7 +7,7 @@ Personal reusable agent skills.
 
 ## Engineering
 
-- [`t3-poteto-with-salt`](t3-poteto-with-salt/SKILL.md) starts new work or finishes an existing
+- 🥔🧂 [`t3-poteto-with-salt`](t3-poteto-with-salt/SKILL.md) starts new work or finishes an existing
   change with t3-pstack. It looks for simpler solutions, requires independent review of every
   change, and checks the final result against the request.
 
