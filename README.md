@@ -38,9 +38,9 @@ Personal reusable agent skills.
 
 ## Requirements
 
-- Bun for installing skills
+- Bun and Git for installing skills
 - [T3 Code](https://t3.codes/) with [t3-pstack](https://github.com/chhoumann/t3-pstack) for
-  `t3-poteto-with-salt`, plus Git for its worktree snapshot helper
+  `t3-poteto-with-salt`
 - Python 3.10 or newer for the snapshot, visual diff gallery, and Confluence helpers. Confluence
   credentials and API usage are documented in
   [`confluence-adf`](confluence-adf/references/helper-usage.md).
@@ -59,7 +59,8 @@ Use $t3-poteto-with-salt to complete this task and verify the result.
 
 ## Development
 
-Requires Make, Bun, `uv`, Python 3.11 or newer, `lefthook`, `actionlint`, and `cog`.
+Requires Git, Make, Bun, `uv`, Python 3.11 or newer, `lefthook`, `actionlint`, `shellcheck`, and
+`cog`.
 
 ```bash
 lefthook install
