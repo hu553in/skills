@@ -152,5 +152,9 @@ nobody still needs, including processes, containers, and copies. Preserve unique
 Report anything you cannot safely release.
 
 Keep progress updates short. Give one current account of the result, review coverage, checks,
-accepted tradeoffs, and uncertainty. Leave the work open for any unreviewed change, missing
-evidence, unresolved material objection, or pending user decision.
+accepted tradeoffs, and uncertainty. Report reviewers' verdicts separately from your own judgment.
+Never infer approval from a completed review. State any open objections. Explain how you resolved or
+overruled disputed findings and cite the evidence.
+
+Leave the work open for any unreviewed change, missing evidence, unresolved material objection, or
+pending user decision.
