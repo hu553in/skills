@@ -52,12 +52,11 @@ permissions into a different task.
 
 ## Prepare the checks
 
-For each Git repo, record the base and scope. Run `python3 <skill-dir>/scripts/snapshot.py` at the
-root before and after each batch of reviews or checks and at handoff.
-[The helper](scripts/snapshot.py) fingerprints worktree files Git lists, including nonignored
-untracked files. It cannot show coverage, index contents, or edits reverted between snapshots. Check
-ignored inputs and case-only renames separately. Without the helper, identify the exact inputs
-another way.
+At each Git root, record the base and scope. Run `python3 <skill-dir>/scripts/snapshot.py` before
+and after each batch of checks. For local T3 reviews, [review.py](scripts/review.py) takes the same
+[snapshot](scripts/snapshot.py) of Git-listed worktree files, including nonignored new files. Check
+ignored inputs and case-only renames separately. Equal snapshots cannot show edits reverted between
+measurements.
 
 Keep notes and scratch files outside the checkout or in an ignored directory. Before copying large
 environments, decide what to retain. Reuse isolated resources when safe. Keep evidence separate from
@@ -119,9 +118,28 @@ only. Have the reviewer choose failure cases before following those references. 
 work, have them derive the key promises, questionable assumptions, and costliest failures before
 reading the solution or the author's checklist.
 
-Provide the completion criteria, base, scope, and exact snapshot, including untracked files. Have
-the reviewer check those risks against the assembled result and its evidence. Ask what they
-inspected, what remains unchecked, and what supports each finding. Zero findings is valid.
+Give the reviewer the completion criteria, base, scope, and exact inputs. Ask them to test those
+risks against the assembled result and evidence. Zero findings is valid.
+
+For each reviewer in the same checkout, use a fresh request. Set `R` to the absolute path of
+`review.py`. Run the commands yourself from the repo root.
+
+1. Read each new user message with `t3_thread_read`. Run `python3 "$R" request TASK BASE SCOPE` with
+   the original message ID, Git base and review scope. Append `--amend ID` for each requirement
+   change and `--keep ID` for each message that leaves requirements intact. For staged delivery or
+   commit readiness, repeat `--index=PATH` for each path that should differ from `BASE`, including
+   deletions. Use `HEAD` as `BASE` for the next commit. For the whole PR, use the merge base and
+   include changes already committed on the branch. Use literal repo-relative paths. Link the
+   returned directory `DIR` in the trail or T3.
+2. Give the reviewer both paths. Have them run `python3 "$R" before DIR` and
+   `python3 "$R" after DIR` around their review. Allow only these evidence writes outside the repo.
+   Request the filled JSON from `after` as the entire reply. Include coverage, gaps, objections with
+   evidence, and a verdict of `PASS`, `HOLD`, or `null` for no explicit opinion.
+3. Check the actual model against pstack's independence rules and confirm all child work finished.
+   Run `python3 "$R" compare DIR TASK BASE SCOPE` with current options. On first attachment, append
+   `--delegation taskId childThreadId childRunId` from the dispatch and pipe the unedited
+   `task_status` result object to stdin. The helper checks the exact reply in T3. Keep the original
+   verdict and objections alongside your decision and evidence in the trail or T3.
 
 Before editing a reviewed result, keep enough to reconstruct it from the base, such as a
 `git diff --binary` against that base plus any untracked inputs. Batch fixes, then get independent
@@ -140,12 +158,16 @@ Investigate conflicting results and retry-only passes. Failures block completion
 reproduce identically on the base, fall outside scope, and the delivery rules allow the exception.
 Report any such failures.
 
-In T3 or the trail, link review reports to the versions and changes they cover. For every review,
-including follow-up fixes, check the model T3 actually ran against pstack's independence rules.
+Before handoff, reread new messages and rerun `compare` with current inputs, omitting
+`--delegation`. It compares only supplied message decisions. `original_review` describes the
+requested version. Assess changes to requirements, base, scope and files separately. Resolve any
+index differences against the entire staged diff from the base. The comparison uses raw bytes and
+modes. Account for unstaged and untracked work. Check what hooks and the actual commit included.
+Send uncovered changes and affected contracts back for review, including edits made by checks.
 
-Before declaring readiness, compare the deliverable with the reviewed snapshot and scope. For staged
-delivery or commit readiness, verify exactly what the index contains and what remains unstaged or
-untracked. Send uncovered changes back for review, including edits made by checks.
+The helper needs the reviewer's original run to remain their latest in T3. If it cannot confirm the
+review, disclose the limit. Check the original reply, model, scope and exact versions directly. A
+missing review differs from a review without a verdict.
 
 As you go and on completion or cancellation, release only disposable resources this task created and
 nobody still needs, including processes, containers, and copies. Preserve unique work and evidence.

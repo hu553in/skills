@@ -4,7 +4,7 @@ import re
 import stat
 import subprocess
 from functools import cache
-from io import DEFAULT_BUFFER_SIZE
+from io import DEFAULT_BUFFER_SIZE, BytesIO
 
 
 def git(*args: str) -> bytes:
@@ -12,6 +12,7 @@ def git(*args: str) -> bytes:
         [
             "git",
             "--no-optional-locks",
+            "--no-replace-objects",
             "-c",
             "core.fsmonitor=false",
             "-c",
@@ -56,31 +57,77 @@ def in_tree(directory: bytes) -> bool:
     )
 
 
-def snapshot() -> str:
+TAGS = {"120000": b"l", "100755": b"x", "100644": b"f"}
+
+
+def snapshot(files: dict[str, list[str]] | None = None) -> str:
+    in_tree.cache_clear()
     tree = hashlib.sha256()
+    if files is not None:
+        algorithm = git("rev-parse", "--show-object-format").decode().strip()
     for path in worktree_paths():
         try:
             if not in_tree(os.path.dirname(path)):
                 continue
-            mode = os.lstat(path).st_mode
+            info = os.lstat(path)
         except FileNotFoundError:
             continue
 
-        if stat.S_ISLNK(mode):
-            blob = hashlib.sha256(b"l" + os.readlink(path))
-        elif stat.S_ISREG(mode):
-            blob = hashlib.sha256(b"x" if mode & stat.S_IXUSR else b"f")
-            with open(path, "rb") as source:
-                while chunk := source.read(DEFAULT_BUFFER_SIZE):
-                    blob.update(chunk)
-        elif stat.S_ISDIR(mode):
+        if stat.S_ISLNK(info.st_mode):
+            kind = "120000"
+            target = os.readlink(path)
+            size = len(target)
+        elif stat.S_ISREG(info.st_mode):
+            kind = "100755" if info.st_mode & stat.S_IXUSR else "100644"
+            target = None
+            size = info.st_size
+        elif stat.S_ISDIR(info.st_mode):
             if os.path.lexists(os.path.join(path, b".git")):
                 raise SystemExit(f"Unsupported nested repository {path!r}")
             continue
         else:
             raise SystemExit(f"Unsupported file type {path!r}")
+
+        with BytesIO(target) if target is not None else open(path, "rb") as source:
+            blob = hashlib.sha256(TAGS[kind])
+            if files is not None:
+                oid = hashlib.new(algorithm, b"blob %d\0" % size, usedforsecurity=False)
+            while chunk := source.read(DEFAULT_BUFFER_SIZE):
+                blob.update(chunk)
+                if files is not None:
+                    oid.update(chunk)
+            if source.tell() != size:
+                raise SystemExit(f"File size changed during snapshot: {path!r}")
         tree.update(path + b"\0" + blob.digest())
+        if files is not None:
+            files[os.fsdecode(path)] = [kind, oid.hexdigest()]
     return tree.hexdigest()
+
+
+def index_changes(base: str) -> dict[str, list[str] | None]:
+    raw = git(
+        "diff-index",
+        "--cached",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--ita-invisible-in-index",
+        "-z",
+        base,
+        "--",
+    )
+    fields = iter(raw.split(b"\0")[:-1])
+    changes = {}
+    for header, path in zip(fields, fields, strict=True):
+        _, mode, _, oid, status = header.decode("ascii").split()
+        name = os.fsdecode(path)
+        if status == "D":
+            changes[name] = None
+        elif status in {"A", "M", "T"} and mode in TAGS:
+            changes[name] = [mode, oid]
+        else:
+            raise SystemExit(f"Unsupported index change {header!r} {path!r}")
+    return changes
 
 
 if __name__ == "__main__":
