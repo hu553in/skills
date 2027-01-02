@@ -8,9 +8,12 @@ from tempfile import TemporaryDirectory
 SCRIPT = Path(__file__).resolve().parents[1] / "t3-poteto-with-salt/scripts/snapshot.py"
 
 
-class SnapshotTests(unittest.TestCase):
+class GitTestCase(unittest.TestCase):
     def setUp(self):
-        self.repo = Path(self.enterContext(TemporaryDirectory()))
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.repo = Path(temp.name) / "repo"
+        self.repo.mkdir()
         self.env = {
             **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
             "GIT_CONFIG_GLOBAL": os.devnull,
@@ -26,6 +29,8 @@ class SnapshotTests(unittest.TestCase):
     def git(self, *args):
         subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True)
 
+
+class SnapshotTests(GitTestCase):
     def snapshot(self):
         digest = subprocess.check_output(
             [sys.executable, SCRIPT], cwd=self.repo, env=self.env, text=True
@@ -64,6 +69,20 @@ class SnapshotTests(unittest.TestCase):
         self.assertNotEqual(changed, deleted)
         self.git("add", "-u")
         self.assertEqual(deleted, self.snapshot())
+
+    def test_preserves_digest_when_only_the_index_changes(self):
+        self.file.chmod(0o644)
+        (self.repo / ".gitignore").chmod(0o644)
+        original = self.snapshot()
+        self.assertEqual(
+            original, "ba82adec0104410c611d5cf7eb71b3e88c9dff71b9b839deae182c4a1c9a440f"
+        )
+        self.file.write_bytes(b"index only")
+        self.git("add", "tracked")
+        self.file.write_bytes(b"one")
+        self.assertEqual(original, self.snapshot())
+        (self.repo / "README.md").write_text("late edit")
+        self.assertNotEqual(original, self.snapshot())
 
     def test_paths_modes_and_link_targets(self):
         original = self.snapshot()

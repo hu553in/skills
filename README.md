@@ -39,9 +39,9 @@ Personal reusable agent skills.
 ## Requirements
 
 - Bun and Git for installing skills
-- [T3 Code](https://t3.codes/) with [t3-pstack](https://github.com/chhoumann/t3-pstack) for
-  `t3-poteto-with-salt`
-- Python 3.10 or newer for the snapshot, visual diff gallery, and Confluence helpers. Confluence
+- [T3 Code](https://t3.codes/) with its CLI and [t3-pstack](https://github.com/chhoumann/t3-pstack)
+  for `t3-poteto-with-salt`
+- Python 3.10 or newer for the Salt, visual diff gallery, and Confluence helpers. Confluence
   credentials and API usage are documented in
   [`confluence-adf`](confluence-adf/references/helper-usage.md).
 
