@@ -96,6 +96,8 @@ def snapshot(files: dict[str, list[str]] | None = None) -> str:
                 blob.update(chunk)
                 if files is not None:
                     oid.update(chunk)
+            if source.tell() != size:
+                raise SystemExit(f"File size changed during snapshot: {path!r}")
         tree.update(path + b"\0" + blob.digest())
         if files is not None:
             files[os.fsdecode(path)] = [kind, oid.hexdigest()]

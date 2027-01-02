@@ -1,11 +1,17 @@
+import importlib.util
 import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "t3-poteto-with-salt/scripts/snapshot.py"
+SPEC = importlib.util.spec_from_file_location("salt_snapshot", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+salt_snapshot = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(salt_snapshot)
 
 
 class GitTestCase(unittest.TestCase):
@@ -83,6 +89,23 @@ class SnapshotTests(GitTestCase):
         self.assertEqual(original, self.snapshot())
         (self.repo / "README.md").write_text("late edit")
         self.assertNotEqual(original, self.snapshot())
+
+    def test_save_between_stat_and_open_cannot_record_a_wrong_blob_id(self):
+        def save_then_open(path, mode):
+            if path == b"tracked":
+                self.file.write_bytes(b"edited")
+            return open(path, mode)
+
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.repo)
+        files = {}
+        with (
+            patch.dict(os.environ, self.env, clear=True),
+            patch.object(salt_snapshot, "open", save_then_open, create=True),
+            self.assertRaisesRegex(SystemExit, "tracked"),
+        ):
+            salt_snapshot.snapshot(files)
+        self.assertNotIn("tracked", files)
 
     def test_paths_modes_and_link_targets(self):
         original = self.snapshot()
