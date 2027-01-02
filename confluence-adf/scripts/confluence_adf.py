@@ -13,6 +13,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from http import HTTPStatus
 from pathlib import Path
 
 CONFIG_KEYS = ("CONFLUENCE_URL", "CONFLUENCE_USERNAME", "CONFLUENCE_API_TOKEN")
@@ -23,7 +24,7 @@ class ConfluenceError(Exception):
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ARG002, PLR0913, PLR0917 - matches urllib HTTPRedirectHandler signature
         # Authenticated requests must not forward credentials to redirect targets.
         return None
 
@@ -50,9 +51,7 @@ def normalize_site(value):
         or parsed.query
         or parsed.fragment
     ):
-        raise ValueError(
-            "CONFLUENCE_URL must be an HTTPS context URL without credentials or query"
-        )
+        raise ValueError("CONFLUENCE_URL must be an HTTPS context URL without credentials or query")
     path = parsed.path.rstrip("/")
     if not path.endswith("/wiki"):
         path += "/wiki"
@@ -66,12 +65,9 @@ def load_client(config_path=None, server="atlassian"):
         try:
             values = config["mcpServers"][server]["env"]
         except (KeyError, TypeError) as error:
-            raise ValueError(
-                "MCP config must contain mcpServers[server].env"
-            ) from error
+            raise ValueError("MCP config must contain mcpServers[server].env") from error
     if not isinstance(values, dict) or any(
-        not isinstance(value := values.get(key), str) or not value.strip()
-        for key in CONFIG_KEYS
+        not isinstance(value := values.get(key), str) or not value.strip() for key in CONFIG_KEYS
     ):
         raise ValueError(
             "Set CONFLUENCE_URL, CONFLUENCE_USERNAME, and CONFLUENCE_API_TOKEN together, "
@@ -107,9 +103,7 @@ def page_adf(page):
     representation = body.get("atlas_doc_format") if isinstance(body, dict) else None
     value = representation.get("value") if isinstance(representation, dict) else None
     if not isinstance(value, str) or not value:
-        raise ConfluenceError(
-            "Page has no native ADF body; legacy conversion is out of scope"
-        )
+        raise ConfluenceError("Page has no native ADF body; legacy conversion is out of scope")
     return validate_adf(json.loads(value))
 
 
@@ -146,7 +140,7 @@ def _compare_adf(left, right, *, align_lists):
     found = []
     missing = object()  # an absent key differs from an explicit null
 
-    def visit(a, b, path):
+    def visit(a, b, path):  # noqa: PLR0912 - recursive ADF diff handles dicts, aligned/unaligned lists, and scalars
         opaque = path.endswith("/attrs/parameters")
         if not opaque and isinstance(a, dict) and isinstance(b, dict):
             for key in sorted(set(a) | set(b)):
@@ -156,26 +150,16 @@ def _compare_adf(left, right, *, align_lists):
                 visit(a.get(key, missing), b.get(key, missing), f"{path}/{segment}")
         elif not opaque and isinstance(a, list) and isinstance(b, list):
             if align_lists:
-                left_keys = [
-                    json.dumps(item, ensure_ascii=False, sort_keys=True) for item in a
-                ]
-                right_keys = [
-                    json.dumps(item, ensure_ascii=False, sort_keys=True) for item in b
-                ]
-                matcher = difflib.SequenceMatcher(
-                    None, left_keys, right_keys, autojunk=False
-                )
+                left_keys = [json.dumps(item, ensure_ascii=False, sort_keys=True) for item in a]
+                right_keys = [json.dumps(item, ensure_ascii=False, sort_keys=True) for item in b]
+                matcher = difflib.SequenceMatcher(None, left_keys, right_keys, autojunk=False)
                 for tag, i1, i2, j1, j2 in matcher.get_opcodes():
                     if tag == "equal":
                         continue
                     if tag == "insert":
-                        found.append(
-                            f"{path or '/'} (inserted new[{_format_range(j1, j2)}])"
-                        )
+                        found.append(f"{path or '/'} (inserted new[{_format_range(j1, j2)}])")
                     elif tag == "delete":
-                        found.append(
-                            f"{path or '/'} (deleted base[{_format_range(i1, i2)}])"
-                        )
+                        found.append(f"{path or '/'} (deleted base[{_format_range(i1, i2)}])")
                     elif i2 - i1 == j2 - j1:
                         for offset in range(i2 - i1):
                             b_idx, n_idx = i1 + offset, j1 + offset
@@ -189,7 +173,7 @@ def _compare_adf(left, right, *, align_lists):
             elif len(a) != len(b):
                 found.append(f"{path or '/'} (length {len(a)} -> {len(b)})")
             else:
-                for index, (x, y) in enumerate(zip(a, b)):
+                for index, (x, y) in enumerate(zip(a, b, strict=True)):
                     visit(x, y, f"{path}/{index}")
         # Serialized comparison keeps true versus 1 and -0.0 versus 0.0 distinct.
         elif (
@@ -203,7 +187,7 @@ def _compare_adf(left, right, *, align_lists):
         visit(json.loads(left_text), json.loads(right_text), "")
     except RecursionError:
         # The serialized comparison above already found a difference; only its location is lost.
-        return found + ["(nesting too deep to locate the rest)"]
+        return [*found, "(nesting too deep to locate the rest)"]
     # The serialized texts differ, so the result must never be empty.
     return found or ["(location unknown)"]
 
@@ -218,7 +202,7 @@ def differences(left, right):
 
 
 def summarize(paths, limit=5):
-    return ", ".join((paths[:limit] + ["..."]) if len(paths) > limit else paths)
+    return ", ".join([*paths[:limit], "..."] if len(paths) > limit else paths)
 
 
 def transform_adf(value, change):
@@ -242,9 +226,7 @@ def transform_adf(value, change):
 # Link marks and smart cards whose page title the Cloud editor caches in __confluenceMetadata.
 EDITOR_TITLE_CACHES = frozenset({"link", "inlineCard", "blockCard", "embedCard"})
 # Macro node types whose macroParams can hold editor-added page IDs.
-MACRO_TYPES = frozenset(
-    {"extension", "bodiedExtension", "inlineExtension", "multiBodiedExtension"}
-)
+MACRO_TYPES = frozenset({"extension", "bodiedExtension", "inlineExtension", "multiBodiedExtension"})
 # Page IDs the Cloud editor adds to a macro's macroParams.
 EDITOR_MACRO_PARAMS = frozenset({"_parentId", "_referencedContentId"})
 
@@ -278,9 +260,7 @@ def without_editor_metadata(value):
             rest = without(parameters, {"macroParams"})
             parameters = {**rest, "macroParams": macro} if macro else rest
         node["attrs"] = (
-            {**attrs, "parameters": parameters}
-            if parameters
-            else without(attrs, {"parameters"})
+            {**attrs, "parameters": parameters} if parameters else without(attrs, {"parameters"})
         )
 
     return transform_adf(value, change)
@@ -361,9 +341,7 @@ def read_snapshot(path, client, page_id):
     if not isinstance(value, dict):
         raise TypeError("Baseline must be a get snapshot")
     if value.get("site") != client.site or value.get("id") != page_id:
-        raise ValueError(
-            "Baseline belongs to a different site or page; get a fresh snapshot"
-        )
+        raise ValueError("Baseline belongs to a different site or page; get a fresh snapshot")
     if (
         value.get("status") != "current"
         or not isinstance(value.get("title"), str)
@@ -387,15 +365,11 @@ class Client:
     def call(self, path, method="GET", body=None):
         url = urllib.parse.urljoin(self.api, path)
         if not url.startswith(self.api):
-            raise ConfluenceError(
-                "Refusing a request outside the configured API context"
-            )
-        request = urllib.request.Request(
+            raise ConfluenceError("Refusing a request outside the configured API context")
+        request = urllib.request.Request(  # noqa: S310 - normalize_site enforces https and self.api prefix check above
             url,
             method=method,
-            data=json.dumps(body, ensure_ascii=False).encode()
-            if body is not None
-            else None,
+            data=json.dumps(body, ensure_ascii=False).encode() if body is not None else None,
             headers={
                 "Authorization": self.auth,
                 "Accept": "application/json",
@@ -409,8 +383,10 @@ class Client:
                     return None
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            if error.code == 409:
-                message = "HTTP 409: update conflict; inspect the page version and approval requirements"
+            if error.code == HTTPStatus.CONFLICT:
+                message = (
+                    "HTTP 409: update conflict; inspect the page version and approval requirements"
+                )
             else:
                 message = f"HTTP {error.code}: {method} failed; check access and API configuration"
                 if method == "PUT":
@@ -455,16 +431,12 @@ class Client:
         results = []
         while path:
             if path in seen:
-                raise ConfluenceError(
-                    f"Repeated {label} pagination link; response is incomplete"
-                )
+                raise ConfluenceError(f"Repeated {label} pagination link; response is incomplete")
             seen.add(path)
             payload = self.call(path)
             items = payload.get("results") if isinstance(payload, dict) else None
             if not isinstance(items, list):
-                raise ConfluenceError(
-                    f"Invalid {label} pagination payload; response is incomplete"
-                )
+                raise ConfluenceError(f"Invalid {label} pagination payload; response is incomplete")
             results.extend(items)
             links = payload.get("_links", {})
             if not isinstance(links, dict):
@@ -481,8 +453,7 @@ class Client:
                 parsed = urllib.parse.urlsplit(next_url)
                 if (
                     (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc)
-                    or parsed.path
-                    not in (expected.path, f"/wiki/api/v2/{resource_path}")
+                    or parsed.path not in (expected.path, f"/wiki/api/v2/{resource_path}")
                     or not parsed.query
                     or parsed.fragment
                 ):
@@ -499,9 +470,7 @@ class Client:
             raise ConfluenceError("Expected the requested published page")
         adf = page_adf(page)
         appearance = {}
-        for prop in self.paginate(
-            f"pages/{page_id}/properties", "limit=100", "property"
-        ):
+        for prop in self.paginate(f"pages/{page_id}/properties", "limit=100", "property"):
             if "appearance" in prop["key"]:
                 appearance[prop["key"]] = {
                     "value": prop["value"],
@@ -518,28 +487,19 @@ class Client:
         }
 
     def inline_comments(self, page_id):
-        statuses = "&".join(
-            f"resolution-status={status}" for status in INLINE_COMMENT_STATUSES
-        )
-        return self.paginate(
-            f"pages/{page_id}/inline-comments", f"limit=250&{statuses}", "comment"
-        )
+        statuses = "&".join(f"resolution-status={status}" for status in INLINE_COMMENT_STATUSES)
+        return self.paginate(f"pages/{page_id}/inline-comments", f"limit=250&{statuses}", "comment")
 
     def check_draft(self, page_id, current):
-        draft = self.call(
-            f"pages/{page_id}?body-format=atlas_doc_format&get-draft=true"
-        )
+        draft = self.call(f"pages/{page_id}?body-format=atlas_doc_format&get-draft=true")
         if str(draft["id"]) != page_id or draft["status"] not in ("current", "draft"):
-            raise ConfluenceError(
-                "Could not establish the page's draft state; nothing written"
-            )
+            raise ConfluenceError("Could not establish the page's draft state; nothing written")
         if draft["title"] != current["title"]:
             raise ConfluenceError(
                 "Unpublished draft has another title; resolve pending edits before publishing"
             )
         changed = differences(
-            without_editor_metadata(current["adf"]),
-            without_editor_metadata(page_adf(draft)),
+            without_editor_metadata(current["adf"]), without_editor_metadata(page_adf(draft))
         )
         if changed:
             raise ConfluenceError(
@@ -631,8 +591,7 @@ def verify(client, page_id, base, sent):
         partial_title_drop = is_partial_page_link_title_drop(as_sent, untitled)
     checks = {
         "stored ADF matches sent ADF": not changed,
-        "appearance unchanged": canonical(now["appearance"])
-        == canonical(base["appearance"]),
+        "appearance unchanged": canonical(now["appearance"]) == canonical(base["appearance"]),
         "title unchanged": now["title"] == base["title"],
         "expected version": now["version"] == expected_version,
     }
@@ -643,14 +602,13 @@ def verify(client, page_id, base, sent):
         print("Stored ADF differs at:", summarize(changed))
         if partial_title_drop:
             print(
-                "Note: stored ADF mismatch is limited to page-link titles dropped from only some links."
+                "Note: stored ADF mismatch is limited to page-link titles "
+                "dropped from only some links."
             )
     print("Baseline counts:", json.dumps(statistics(base["adf"]), sort_keys=True))
     print("Stored counts:", json.dumps(statistics(now["adf"]), sort_keys=True))
     if not all(checks.values()):
-        raise ConfluenceError(
-            "Verification failed; retain the baseline and inspect the page"
-        )
+        raise ConfluenceError("Verification failed; retain the baseline and inspect the page")
 
 
 def cmd_put(client, args):
@@ -658,9 +616,7 @@ def cmd_put(client, args):
     sent = read_adf(args.new)
     current = client.page(args.page_id)
     if canonical(current) != canonical(base):
-        raise ConfluenceError(
-            "Page or appearance changed; get a fresh snapshot and rebuild"
-        )
+        raise ConfluenceError("Page or appearance changed; get a fresh snapshot and rebuild")
     if canonical(sent) == canonical(base["adf"]):
         print(f"ADF unchanged; no write, page {args.page_id} v{base['version']}")
         return
@@ -695,9 +651,7 @@ def cmd_verify(client, args):
 
 def page_id(value):
     if not value.isascii() or not value.isdecimal() or int(value) < 1:
-        raise argparse.ArgumentTypeError(
-            "PAGE_ID must be a positive decimal content ID"
-        )
+        raise argparse.ArgumentTypeError("PAGE_ID must be a positive decimal content ID")
     return str(int(value))
 
 
@@ -712,12 +666,10 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     get = commands.add_parser("get", help="Save a baseline snapshot to a new file")
     diff = commands.add_parser(
-        "diff",
-        help="Compare baseline and prepared ADF offline and list removed annotation IDs",
+        "diff", help="Compare baseline and prepared ADF offline and list removed annotation IDs"
     )
     comments = commands.add_parser(
-        "comments",
-        help="Read root inline comments across all resolution statuses",
+        "comments", help="Read root inline comments across all resolution statuses"
     )
     put = commands.add_parser("put", help="Publish an authorized edit and verify it")
     check = commands.add_parser("verify", help="Verify the stored page without writing")
@@ -734,12 +686,9 @@ def main(argv=None):
             cmd_diff(args)
         else:
             client = load_client(args.mcp_config, args.mcp_server)
-            {
-                "get": cmd_get,
-                "comments": cmd_comments,
-                "put": cmd_put,
-                "verify": cmd_verify,
-            }[args.command](client, args)
+            {"get": cmd_get, "comments": cmd_comments, "put": cmd_put, "verify": cmd_verify}[
+                args.command
+            ](client, args)
     except (ConfluenceError, ValueError, OSError, KeyError, TypeError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1

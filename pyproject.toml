@@ -1,0 +1,72 @@
+[project]
+name = "skills"
+version = "0.1.0"
+description = "Personal reusable agent skills."
+authors = [{ name = "Ruslan Khasanshin" }]
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11.0"
+
+[project.urls]
+Repository = "https://github.com/hu553in/skills"
+
+[dependency-groups]
+dev = [
+  "check-jsonschema>=0.40.0",
+  "markdown-it-py>=4.4.0",
+  "pysentry-rs>=0.5.1",
+  "pyyaml>=6.0.5",
+  "ruff>=0.17.8",
+  "skills-ref>=0.1.1",
+  "strictyaml>=1.7.3",
+  "ty>=1.5.0",
+]
+
+[tool.uv]
+package = false
+link-mode = "copy"
+exclude-newer = "3 days"
+
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = [
+  "E",
+  "F",
+  "I",
+  "UP",
+  "B",
+  "SIM",
+  "ARG",
+  "PL",
+  "RUF",
+  "C4",
+  "FA",
+  "N",
+  "PERF",
+  "W",
+  "PGH004",
+  "S",
+  "T10",
+]
+
+[tool.ruff.lint.isort]
+split-on-trailing-comma = false
+
+[tool.ruff.lint.per-file-ignores]
+# Test modules use assert statements.
+"scripts/test_*.py" = ["S101"]
+
+[tool.ruff.format]
+skip-magic-trailing-comma = true
+
+[tool.pysentry.defaults]
+fail_on = "low"
+
+[tool.pysentry.sources]
+enabled = ["pypa", "pypi", "osv"]

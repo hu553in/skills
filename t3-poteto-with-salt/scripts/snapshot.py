@@ -8,8 +8,8 @@ from io import DEFAULT_BUFFER_SIZE, BytesIO
 
 
 def git(*args: str) -> bytes:
-    result = subprocess.run(
-        [
+    result = subprocess.run(  # noqa: S603 - invokes git with fixed read-only flags
+        [  # noqa: S607 - resolves git from PATH
             "git",
             "--no-optional-locks",
             "--no-replace-objects",
@@ -32,16 +32,12 @@ def worktree_paths() -> list[bytes]:
     if git("rev-parse", "--is-inside-work-tree", "--show-prefix") != b"true\n\n":
         raise SystemExit("Run snapshot.py at the Git worktree root")
 
-    listing = git(
-        "ls-files", "-zt", "--stage", "--cached", "--others", "--exclude-standard"
-    )
+    listing = git("ls-files", "-zt", "--stage", "--cached", "--others", "--exclude-standard")
     paths = set()
     for entry in listing.split(b"\0"):
         if not entry:
             continue
-        match = re.fullmatch(
-            rb"(?:\? |H (?:100644|100755|120000) [0-9a-f]+ 0\t)([^\0]+)", entry
-        )
+        match = re.fullmatch(rb"(?:\? |H (?:100644|100755|120000) [0-9a-f]+ 0\t)([^\0]+)", entry)
         if not match or match[1].endswith(b"/"):
             raise SystemExit(f"Unsupported Git entry {entry!r}")
         paths.add(match[1])
@@ -52,19 +48,38 @@ def worktree_paths() -> list[bytes]:
 @cache
 def in_tree(directory: bytes) -> bool:
     return not directory or (
-        in_tree(os.path.dirname(directory))
-        and stat.S_ISDIR(os.lstat(directory).st_mode)
+        in_tree(os.path.dirname(directory)) and stat.S_ISDIR(os.lstat(directory).st_mode)
     )
 
 
 TAGS = {"120000": b"l", "100755": b"x", "100644": b"f"}
 
 
+def _hash_entry(
+    path: bytes, kind: str, target: bytes | None, size: int, algorithm: str | None
+) -> tuple[bytes, str | None]:
+    with BytesIO(target) if target is not None else open(path, "rb") as source:
+        blob = hashlib.sha256(TAGS[kind])
+        oid = (
+            hashlib.new(algorithm, b"blob %d\0" % size, usedforsecurity=False)
+            if algorithm is not None
+            else None
+        )
+        while chunk := source.read(DEFAULT_BUFFER_SIZE):
+            blob.update(chunk)
+            if oid is not None:
+                oid.update(chunk)
+        if source.tell() != size:
+            raise SystemExit(f"File size changed during snapshot: {path!r}")
+    return blob.digest(), None if oid is None else oid.hexdigest()
+
+
 def snapshot(files: dict[str, list[str]] | None = None) -> str:
     in_tree.cache_clear()
     tree = hashlib.sha256()
-    if files is not None:
-        algorithm = git("rev-parse", "--show-object-format").decode().strip()
+    algorithm = (
+        git("rev-parse", "--show-object-format").decode().strip() if files is not None else None
+    )
     for path in worktree_paths():
         try:
             if not in_tree(os.path.dirname(path)):
@@ -88,19 +103,10 @@ def snapshot(files: dict[str, list[str]] | None = None) -> str:
         else:
             raise SystemExit(f"Unsupported file type {path!r}")
 
-        with BytesIO(target) if target is not None else open(path, "rb") as source:
-            blob = hashlib.sha256(TAGS[kind])
-            if files is not None:
-                oid = hashlib.new(algorithm, b"blob %d\0" % size, usedforsecurity=False)
-            while chunk := source.read(DEFAULT_BUFFER_SIZE):
-                blob.update(chunk)
-                if files is not None:
-                    oid.update(chunk)
-            if source.tell() != size:
-                raise SystemExit(f"File size changed during snapshot: {path!r}")
-        tree.update(path + b"\0" + blob.digest())
-        if files is not None:
-            files[os.fsdecode(path)] = [kind, oid.hexdigest()]
+        digest, oid = _hash_entry(path, kind, target, size, algorithm)
+        tree.update(path + b"\0" + digest)
+        if files is not None and oid is not None:
+            files[os.fsdecode(path)] = [kind, oid]
     return tree.hexdigest()
 
 

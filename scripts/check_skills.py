@@ -75,43 +75,36 @@ def split_frontmatter(path: Path) -> tuple[dict[str, Any], str]:
 def list_reference_files(references_dir: Path) -> list[Path]:
     repo_root = references_dir.parent.parent
     if (repo_root / ".git").exists():
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key not in GIT_LOCAL_ENV_VARS
-        }
-        try:
-            result = subprocess.run(
-                [
-                    "git",
-                    "-C",
-                    str(references_dir),
-                    "ls-files",
-                    "--cached",
-                    "--others",
-                    "--exclude-standard",
-                    "-z",
-                ],
-                check=False,
-                capture_output=True,
-                env=env,
+        env = {key: value for key, value in os.environ.items() if key not in GIT_LOCAL_ENV_VARS}
+        result = subprocess.run(  # noqa: S603 - invokes git with fixed ls-files flags
+            [  # noqa: S607 - resolves git from PATH
+                "git",
+                "-C",
+                str(references_dir),
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            check=False,
+            capture_output=True,
+            env=env,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.decode("utf-8", errors="replace").strip()
+            raise RuntimeError(
+                f"git ls-files failed in {references_dir} (exit {result.returncode}): {detail}"
             )
-        except FileNotFoundError:
-            result = None
-        if result is not None and result.returncode == 0:
-            files = [
-                references_dir / os.fsdecode(entry)
-                for entry in result.stdout.split(b"\0")
-                if entry
-            ]
-            return sorted(p for p in files if p.is_file())
+        files = [
+            references_dir / os.fsdecode(entry) for entry in result.stdout.split(b"\0") if entry
+        ]
+        return sorted(p for p in files if p.is_file())
     return sorted(
         p
         for p in references_dir.rglob("*")
         if p.is_file()
-        and not any(
-            part.startswith(".") for part in p.relative_to(references_dir).parts
-        )
+        and not any(part.startswith(".") for part in p.relative_to(references_dir).parts)
     )
 
 
@@ -170,9 +163,11 @@ def validate_skill_links(skill_file: Path, body: str) -> None:
     references_dir = skill_dir / "references"
     ref_files = list_reference_files(references_dir) if references_dir.is_dir() else []
     docs: list[tuple[Path, str]] = [(skill_file, body)]
-    for ref_doc in ref_files:
-        if ref_doc.suffix == ".md":
-            docs.append((ref_doc, ref_doc.read_text(encoding="utf-8")))
+    docs.extend(
+        (ref_doc, ref_doc.read_text(encoding="utf-8"))
+        for ref_doc in ref_files
+        if ref_doc.suffix == ".md"
+    )
 
     adjacency: dict[Path, set[Path]] = {}
     for doc, text in docs:
@@ -180,14 +175,10 @@ def validate_skill_links(skill_file: Path, body: str) -> None:
         links: set[Path] = set()
         for target in extract_relative_links(text):
             if target.startswith("/") or os.path.isabs(target):
-                raise ValueError(
-                    f"{doc}: relative link {target!r} must not be absolute"
-                )
+                raise ValueError(f"{doc}: relative link {target!r} must not be absolute")
             resolved_target = (doc.parent / target).resolve()
             if not resolved_target.is_relative_to(skill_dir):
-                raise ValueError(
-                    f"{doc}: relative link {target!r} escapes skill directory"
-                )
+                raise ValueError(f"{doc}: relative link {target!r} escapes skill directory")
             if not resolved_target.exists():
                 raise ValueError(f"{doc}: broken relative link {target!r}")
             links.add(resolved_target)
@@ -226,9 +217,7 @@ def main() -> None:
             f"unknown={sorted(set(grouped) - skills)}"
         )
 
-    readme_links = extract_readme_links(
-        (ROOT / "README.md").read_text(encoding="utf-8")
-    )
+    readme_links = extract_readme_links((ROOT / "README.md").read_text(encoding="utf-8"))
     for path in skill_files:
         slug = path.parent.name
         metadata, body = split_frontmatter(path)

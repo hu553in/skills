@@ -28,10 +28,7 @@ WEBM_BYTES = b"\x1a\x45\xdf\xa3\x01\x00\x00\x00"
 class RenderGalleryTests(unittest.TestCase):
     def run_render(self, manifest_path: Path) -> str:
         stdout = StringIO()
-        with (
-            patch.object(sys, "argv", ["render.py", str(manifest_path)]),
-            redirect_stdout(stdout),
-        ):
+        with patch.object(sys, "argv", ["render.py", str(manifest_path)]), redirect_stdout(stdout):
             render.main()
         return stdout.getvalue().strip()
 
@@ -69,9 +66,7 @@ class RenderGalleryTests(unittest.TestCase):
             mp4_payload = b64encode(MP4_BYTES).decode("ascii")
             webm_payload = b64encode(WEBM_BYTES).decode("ascii")
             self.assertNotIn("<script>", html)
-            self.assertIn(
-                "<h2>Hero &lt;script&gt;&quot;bad&quot;&lt;/script&gt;</h2>", html
-            )
+            self.assertIn("<h2>Hero &lt;script&gt;&quot;bad&quot;&lt;/script&gt;</h2>", html)
             self.assertIn("<p>Tighter &lt;b&gt;header&lt;/b&gt; spacing</p>", html)
             self.assertIn(
                 "<figure><figcaption>Desktop &quot;light&quot;</figcaption>"
@@ -113,10 +108,7 @@ class RenderGalleryTests(unittest.TestCase):
                 '[{"title": 123, "change": "ok", "media": {"a": "a.png"}}]',
                 "Each section needs a title",
             ),
-            (
-                '[{"title": "ok", "change": "ok", "media": {}}]',
-                "Each section needs a title",
-            ),
+            ('[{"title": "ok", "change": "ok", "media": {}}]', "Each section needs a title"),
             (
                 '[{"title": "ok", "change": "ok", "media": {"a": 123}}]',
                 "Media paths must be non-empty strings.",
@@ -126,11 +118,13 @@ class RenderGalleryTests(unittest.TestCase):
                 "Media paths must be non-empty strings.",
             ),
             (
-                '[{"title": "ok", "change": "ok", "media": {"Desktop": "a.png", "Desktop": "b.png"}}]',
+                '[{"title": "ok", "change": "ok", '
+                '"media": {"Desktop": "a.png", "Desktop": "b.png"}}]',
                 "Duplicate key: 'Desktop'",
             ),
             (
-                '[{"title": "ok", "change": "ok", "media": {"Desktop light": "a.png", "Desktop   light": "b.png"}}]',
+                '[{"title": "ok", "change": "ok", '
+                '"media": {"Desktop light": "a.png", "Desktop   light": "b.png"}}]',
                 "Duplicate key: 'Desktop light'",
             ),
             (
@@ -189,9 +183,7 @@ class RenderGalleryTests(unittest.TestCase):
                     self.assertIn(expected, str(ctx.exception))
                     self.assertEqual(output.read_text(encoding="utf-8"), "existing")
 
-    def test_enforces_cumulative_video_size_limit_and_preserves_existing_gallery(
-        self,
-    ) -> None:
+    def test_enforces_cumulative_video_size_limit_and_preserves_existing_gallery(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "first.mp4").write_bytes(b"a" * 64)
@@ -205,10 +197,7 @@ class RenderGalleryTests(unittest.TestCase):
                     {
                         "title": "Motion",
                         "change": "Smooth expand",
-                        "media": {
-                            "First": "first.mp4",
-                            "Second": "second.webm",
-                        },
+                        "media": {"First": "first.mp4", "Second": "second.webm"},
                     }
                 ]
                 manifest.write_text(json.dumps(entries), encoding="utf-8")
@@ -246,9 +235,7 @@ class RenderGalleryTests(unittest.TestCase):
                 self.run_render(bad_utf8)
             self.assertIn("Cannot read", str(ctx.exception))
 
-    def test_preserves_existing_gallery_and_cleans_temp_file_on_write_failure(
-        self,
-    ) -> None:
+    def test_preserves_existing_gallery_and_cleans_temp_file_on_write_failure(self) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a.png").write_bytes(PNG_BYTES)
@@ -256,31 +243,27 @@ class RenderGalleryTests(unittest.TestCase):
             output.write_text("existing", encoding="utf-8")
             manifest = root / "gallery.json"
             manifest.write_text(
-                '[{"title": "\\ud800", "change": "ok", "media": {"a": "a.png"}}]',
-                encoding="utf-8",
+                '[{"title": "\\ud800", "change": "ok", "media": {"a": "a.png"}}]', encoding="utf-8"
             )
             with self.assertRaises(SystemExit) as ctx:
                 self.run_render(manifest)
             self.assertIn("Cannot write", str(ctx.exception))
             self.assertEqual(output.read_text(encoding="utf-8"), "existing")
             self.assertEqual(
-                sorted(p.name for p in root.iterdir()),
-                ["a.png", "gallery.html", "gallery.json"],
+                sorted(p.name for p in root.iterdir()), ["a.png", "gallery.html", "gallery.json"]
             )
 
             output.unlink()
             output.mkdir()
             manifest.write_text(
-                '[{"title": "Home", "change": "ok", "media": {"a": "a.png"}}]',
-                encoding="utf-8",
+                '[{"title": "Home", "change": "ok", "media": {"a": "a.png"}}]', encoding="utf-8"
             )
             with self.assertRaises(SystemExit) as ctx:
                 self.run_render(manifest)
             self.assertIn("Cannot write", str(ctx.exception))
             self.assertTrue(output.is_dir())
             self.assertEqual(
-                sorted(p.name for p in root.iterdir()),
-                ["a.png", "gallery.html", "gallery.json"],
+                sorted(p.name for p in root.iterdir()), ["a.png", "gallery.html", "gallery.json"]
             )
 
     def test_omits_figcaption_for_single_blank_label(self) -> None:
@@ -292,11 +275,7 @@ class RenderGalleryTests(unittest.TestCase):
             manifest.write_text(
                 json.dumps(
                     [
-                        {
-                            "title": "Home",
-                            "change": "Adjusted spacing",
-                            "media": {"": "a.png"},
-                        },
+                        {"title": "Home", "change": "Adjusted spacing", "media": {"": "a.png"}},
                         {
                             "title": "Accordion",
                             "change": "Smooth height transition",
@@ -313,12 +292,12 @@ class RenderGalleryTests(unittest.TestCase):
             mp4_payload = b64encode(MP4_BYTES).decode("ascii")
             self.assertNotIn("<figcaption>", html)
             self.assertIn(
-                f'<figure><img alt="Home" src="data:image/png;base64,{png_payload}"></figure>',
-                html,
+                f'<figure><img alt="Home" src="data:image/png;base64,{png_payload}"></figure>', html
             )
             self.assertIn(
                 '<figure><video controls muted playsinline preload="metadata" '
-                f'aria-label="Accordion" src="data:video/mp4;base64,{mp4_payload}"></video></figure>',
+                f'aria-label="Accordion" src="data:video/mp4;base64,{mp4_payload}">'
+                "</video></figure>",
                 html,
             )
 

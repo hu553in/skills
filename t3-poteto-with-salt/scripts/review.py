@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-from snapshot import git, index_changes, snapshot
+from snapshot import git, index_changes, snapshot  # noqa: E402 - disables bytecode writes first
 
 
 def require(condition, message):
@@ -34,23 +34,15 @@ def read(path):
 
 
 def commit(ref):
-    return (
-        git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
-        .decode()
-        .strip()
-    )
+    return git("rev-parse", "--verify", "--end-of-options", ref + "^{commit}").decode().strip()
 
 
 def context(args):
     messages = [args.task, *args.amend, *args.keep]
-    require(
-        args.scope.strip() and all(m.strip() for m in messages),
-        "Missing message or scope",
-    )
+    require(args.scope.strip() and all(m.strip() for m in messages), "Missing message or scope")
     require(len(messages) == len(set(messages)), "Duplicate message decision")
     require(
-        all(args.index) and len(args.index) == len(set(args.index)),
-        "Empty or duplicate index path",
+        all(args.index) and len(args.index) == len(set(args.index)), "Empty or duplicate index path"
     )
     return {
         "task": args.task,
@@ -65,9 +57,7 @@ def context(args):
 def create(args, parent):
     state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     folder = (state / "t3-pstack/salt").resolve()
-    require(
-        not folder.is_relative_to(Path.cwd()), "Keep review evidence outside the repo"
-    )
+    require(not folder.is_relative_to(Path.cwd()), "Keep review evidence outside the repo")
     request = {
         "parent": parent,
         "root": str(Path.cwd()),
@@ -88,7 +78,10 @@ def create(args, parent):
 def child_thread(parent, child):
     cli = os.environ["T3CODE_CLI_PATH"]
     args = [cli, "thread", "show", child, "--messages", "1", "--json"]
-    original = json.loads(subprocess.check_output(args), object_pairs_hook=unique)
+    original = json.loads(
+        subprocess.check_output(args),  # noqa: S603 - invokes T3 CLI binary from T3CODE_CLI_PATH with fixed args
+        object_pairs_hook=unique,
+    )
     require(original["error"] is None, "T3 lookup failed")
     thread = original["thread"]
     require(
@@ -118,10 +111,7 @@ def observe(phase, directory, request, child):
         "Review inputs changed",
     )
     observation = {"request": directory.name, "version": version}
-    write(
-        directory / (phase + ".json"),
-        dict(observation, child=child, run=run, phase=phase),
-    )
+    write(directory / (phase + ".json"), dict(observation, child=child, run=run, phase=phase))
     if phase == "before":
         return dict(observation, **request["context"])
     return dict(observation, checked="", gaps=[], verdict=None, objections=[])
@@ -182,8 +172,7 @@ def report(directory, request, result):
         "Different request or version",
     )
     require(
-        set(answer)
-        == {"request", "version", "checked", "gaps", "verdict", "objections"}
+        set(answer) == {"request", "version", "checked", "gaps", "verdict", "objections"}
         and isinstance(answer["checked"], str)
         and answer["checked"].strip()
         and answer["verdict"] in ("PASS", "HOLD", None)
@@ -256,9 +245,7 @@ def main():
             cmd.add_argument("scope")
             cmd.add_argument("--amend", action="append", default=[], metavar="MESSAGE")
             cmd.add_argument("--keep", action="append", default=[], metavar="MESSAGE")
-            cmd.add_argument(
-                "--index", action="append", default=[], metavar="CHANGED_PATH"
-            )
+            cmd.add_argument("--index", action="append", default=[], metavar="CHANGED_PATH")
         if name == "compare":
             cmd.add_argument(
                 "--delegation",
@@ -272,10 +259,7 @@ def main():
     if args.command == "request":
         return create(args, thread)
     directory = args.directory.resolve()
-    require(
-        not directory.is_relative_to(Path.cwd()),
-        "Keep review evidence outside the repo",
-    )
+    require(not directory.is_relative_to(Path.cwd()), "Keep review evidence outside the repo")
     raw = (directory / "request.json").read_bytes()
     require(hashlib.sha256(raw).hexdigest() == directory.name, "Request changed")
     request = json.loads(raw, object_pairs_hook=unique)
@@ -291,11 +275,5 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         main()
-    except (
-        OSError,
-        KeyError,
-        TypeError,
-        ValueError,
-        subprocess.CalledProcessError,
-    ) as e:
+    except (OSError, KeyError, TypeError, ValueError, subprocess.CalledProcessError) as e:
         sys.exit(f"Review evidence unavailable: {e}")

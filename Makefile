@@ -2,37 +2,45 @@
 
 SHELL := /bin/bash -euo pipefail
 
-RUFF := uv tool run --exclude-newer 3d ruff
-RUN_PYTHON := uv run --exclude-newer 3d --with pyyaml --with strictyaml --with skills-ref --with markdown-it-py python
-PYTHON_FILES := $(wildcard scripts/*.py */scripts/*.py)
+.PHONY: install-deps
+install-deps:
+	uv sync --all-groups --locked
 
 .PHONY: lint
 lint:
 	bun fmt --check
-	$(RUFF) check $(PYTHON_FILES)
-	$(RUFF) format --check $(PYTHON_FILES)
+	uv run --locked ruff check
+	uv run --locked ruff format --check
 
 .PHONY: lint-fix
 lint-fix:
 	bun fmt
-	$(RUFF) check --fix $(PYTHON_FILES)
-	$(RUFF) format $(PYTHON_FILES)
+	uv run --locked ruff check --fix
+	uv run --locked ruff format
 
 .PHONY: test
 test:
-	$(RUN_PYTHON) -m unittest discover -s scripts
+	uv run --locked python -m unittest discover -s scripts
+
+.PHONY: check-types
+check-types:
+	uv run --locked ty check .
 
 .PHONY: check-skills
 check-skills:
-	$(RUN_PYTHON) scripts/check_skills.py
+	uv run --locked python scripts/check_skills.py
+
+.PHONY: check-vulns
+check-vulns:
+	uv run --locked pysentry-rs .
 
 .PHONY: check-config
 check-config:
 	DISABLE_TELEMETRY=1 bunx --minimum-release-age 3d skills add . --list
-	uv tool run --exclude-newer 3d check-jsonschema --schemafile https://skills.sh/schemas/skills.sh.schema.json skills.sh.json
+	uv run --locked check-jsonschema --schemafile https://skills.sh/schemas/skills.sh.schema.json skills.sh.json
 
 .PHONY: check-static
-check-static: lint check-skills
+check-static: lint check-types check-skills
 	lefthook validate
 	actionlint
 
@@ -41,7 +49,7 @@ check-static-fix: lint-fix
 	$(MAKE) check-static
 
 .PHONY: check
-check: check-static test check-config
+check: check-static check-vulns test check-config
 
 .PHONY: check-fix
 check-fix: lint-fix

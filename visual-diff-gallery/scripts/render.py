@@ -66,18 +66,17 @@ def load_entries(source: Path) -> list[dict[str, object]]:
     return entries
 
 
-def main() -> None:
-    if len(sys.argv) != 2 or Path(sys.argv[1]).suffix.lower() != ".json":
+def main() -> None:  # noqa: PLR0912, PLR0915 - linear CLI pipeline validates manifest, encodes media, and writes atomically
+    args = sys.argv[1:]
+    if len(args) != 1 or Path(args[0]).suffix.lower() != ".json":
         raise SystemExit("Usage: python3 render.py gallery.json")
-    source = Path(sys.argv[1])
+    source = Path(args[0])
     entries = load_entries(source)
 
     page = [HEADER]
     video_bytes = 0
     for entry in entries:
-        section_error = (
-            "Each section needs a title, a change and at least one media item."
-        )
+        section_error = "Each section needs a title, a change and at least one media item."
         title = escape(require_text(entry.get("title"), section_error))
         change = escape(require_text(entry.get("change"), section_error))
         media = entry.get("media")
@@ -111,9 +110,7 @@ def main() -> None:
                 video_bytes += len(raw_bytes)
             data = b64encode(raw_bytes).decode("ascii")
             escaped_label = escape(label)
-            caption = (
-                f"<figcaption>{escaped_label}</figcaption>" if escaped_label else ""
-            )
+            caption = f"<figcaption>{escaped_label}</figcaption>" if escaped_label else ""
             alt = f"{title} ({escaped_label})" if escaped_label else title
             if is_video:
                 element = (
@@ -129,9 +126,7 @@ def main() -> None:
     tmp_path: Path | None = None
     try:
         content = ("\n".join(page) + "\n").encode("utf-8")
-        with NamedTemporaryFile(
-            dir=output.parent, prefix=f".{output.name}.", delete=False
-        ) as tmp:
+        with NamedTemporaryFile(dir=output.parent, prefix=f".{output.name}.", delete=False) as tmp:
             tmp_path = Path(tmp.name)
             tmp.write(content)
         tmp_path.replace(output)

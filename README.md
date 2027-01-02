@@ -3,8 +3,6 @@
 [![CI](https://github.com/hu553in/skills/actions/workflows/ci.yml/badge.svg)](https://github.com/hu553in/skills/actions/workflows/ci.yml)
 [![skills.sh](https://skills.sh/b/hu553in/skills)](https://skills.sh/hu553in/skills)
 
-Personal reusable agent skills.
-
 ## Engineering
 
 - 🥔🧂 [`t3-poteto-with-salt`](t3-poteto-with-salt/SKILL.md) starts new work or finishes an existing
@@ -13,9 +11,8 @@ Personal reusable agent skills.
 
 ## Code review
 
-- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md) builds one self-contained dark HTML gallery
-  of visible UI changes or requested screens and states, using screenshots and short videos with
-  short captions.
+- [`visual-diff-gallery`](visual-diff-gallery/SKILL.md) builds a self-contained dark HTML gallery
+  from screenshots, short videos, and captions.
 
 ## Repository hygiene
 
@@ -59,17 +56,17 @@ Use $t3-poteto-with-salt to complete this task and verify the result.
 
 ## Development
 
-Requires Git, Make, Bun, `uv`, Python 3.11 or newer, `lefthook`, `actionlint`, `shellcheck`, and
-`cog`.
+Requires Git, Make, Bun, `uv`, Python 3.11 or newer, `lefthook`, `actionlint`, and `shellcheck`.
 
 ```bash
-lefthook install
+make install-deps
 make check
 ```
 
-Run `make check-fix` to apply supported fixes before the full check, or `make check-static`
-(`make check-static-fix`) for static checks without tests or skills.sh validation. Every skill under
-`<skill-name>/SKILL.md` must also be listed in `skills.sh.json` and this README.
+`make check-static` validates local metadata, links, and README/catalog membership. `make check`
+also audits Python dependencies, runs tests, lists skills with the `skills` CLI, and validates
+`skills.sh.json` against its published schema. Append `-fix` to either target to apply fixes first.
+For optional Git hooks, install Cocogitto (`cog`) and run `lefthook install`.
 
 ## License
 

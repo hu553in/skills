@@ -9,24 +9,27 @@ import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from functools import reduce
+from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
 from operator import getitem
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 
-SCRIPT = (
-    Path(__file__).resolve().parents[1] / "confluence-adf/scripts/confluence_adf.py"
-)
+SCRIPT = Path(__file__).resolve().parents[1] / "confluence-adf/scripts/confluence_adf.py"
 SPEC = importlib.util.spec_from_file_location("confluence_adf", SCRIPT)
-adf = importlib.util.module_from_spec(SPEC)
+assert SPEC is not None and SPEC.loader is not None
+adf: Any = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(adf)
 
-DOCUMENT = {
+INITIAL_VERSION = 17
+
+DOCUMENT: dict[str, Any] = {
     "type": "doc",
     "version": 1,
     "content": [
@@ -46,10 +49,7 @@ DOCUMENT = {
                         {"type": "strong"},
                         {
                             "type": "annotation",
-                            "attrs": {
-                                "id": "comment-23",
-                                "annotationType": "inlineComment",
-                            },
+                            "attrs": {"id": "comment-23", "annotationType": "inlineComment"},
                         },
                     ],
                 },
@@ -86,10 +86,12 @@ DOCUMENT = {
 
 class HelperTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        tmpdir = TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        self.root = Path(tmpdir.name)
         self.state = SimpleNamespace(
             document=copy.deepcopy(DOCUMENT),
-            version=17,
+            version=INITIAL_VERSION,
             title="Page title",
             appearance="full-width",
             appearance_version=3,
@@ -111,37 +113,33 @@ class HelperTests(unittest.TestCase):
         state = self.state
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
+            def log_message(self, format, *args):
                 pass
 
             def respond(self, value, status=200, raw=None, truncated=False):
                 payload = json.dumps(value).encode() if raw is None else raw
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
-                self.send_header(
-                    "Content-Length", str(len(payload) + (100 if truncated else 0))
-                )
-                if status == 302:
+                self.send_header("Content-Length", str(len(payload) + (100 if truncated else 0)))
+                if status == HTTPStatus.FOUND:
                     self.send_header("Location", "/credential-target")
                 self.end_headers()
                 self.wfile.write(payload)
 
-            def do_GET(self):
+            def do_GET(self):  # noqa: PLR0911, PLR0912 - fake Confluence router covers test endpoints and fault modes
                 state.requests.append(("GET", self.path, None))
                 if state.error:
                     self.respond({"secret": "test-secret-do-not-print"}, state.error)
                     return
                 if (
-                    state.version > 17
+                    state.version > INITIAL_VERSION
                     and state.after_write_error
                     and state.after_write_error != "null-links"
                 ):
                     if state.after_write_error == "malformed":
                         self.respond(None, raw=b'{"secret":"test-secret-do-not-print",')
                     elif state.after_write_error == "truncated":
-                        self.respond(
-                            {"secret": "test-secret-do-not-print"}, truncated=True
-                        )
+                        self.respond({"secret": "test-secret-do-not-print"}, truncated=True)
                     elif state.after_write_error in ("null-body", "null-adf"):
                         self.respond(
                             {
@@ -154,8 +152,7 @@ class HelperTests(unittest.TestCase):
                         )
                     else:
                         self.respond(
-                            {"secret": "test-secret-do-not-print"},
-                            state.after_write_error,
+                            {"secret": "test-secret-do-not-print"}, state.after_write_error
                         )
                     return
                 parsed = urlsplit(self.path)
@@ -179,14 +176,11 @@ class HelperTests(unittest.TestCase):
                     }
                     results, next_link = pages[cursor]
                     self.respond(
-                        {
-                            "results": results,
-                            "_links": {"next": next_link} if next_link else {},
-                        }
+                        {"results": results, "_links": {"next": next_link} if next_link else {}}
                     )
                     return
                 if parsed.path.endswith("/properties"):
-                    if state.version > 17 and state.after_write_error == "null-links":
+                    if state.version > INITIAL_VERSION and state.after_write_error == "null-links":
                         self.respond({"results": [], "_links": None})
                         return
                     cursor = query.get("cursor", ["start"])[0]
@@ -195,16 +189,10 @@ class HelperTests(unittest.TestCase):
                         next_link = state.property_pages.get(cursor)
                     elif cursor == "start":
                         next_link = (
-                            state.next_link
-                            or "/wiki/api/v2/pages/123/properties?cursor=second"
+                            state.next_link or "/wiki/api/v2/pages/123/properties?cursor=second"
                         )
                     if next_link:
-                        self.respond(
-                            {
-                                "results": [],
-                                "_links": {"next": next_link},
-                            }
-                        )
+                        self.respond({"results": [], "_links": {"next": next_link}})
                     else:
                         self.respond(
                             {
@@ -220,24 +208,18 @@ class HelperTests(unittest.TestCase):
                         )
                     return
                 if parsed.path.endswith("/pages/123"):
-                    is_draft = (
-                        query.get("get-draft") == ["true"] and state.draft is not None
-                    )
+                    is_draft = query.get("get-draft") == ["true"] and state.draft is not None
                     self.respond(
                         {
                             "id": "123",
                             "status": "draft" if is_draft else "current",
                             "title": (
-                                (state.draft_title or state.title)
-                                if is_draft
-                                else state.title
+                                (state.draft_title or state.title) if is_draft else state.title
                             ),
                             "version": {"number": state.version},
                             "body": {
                                 "atlas_doc_format": {
-                                    "value": json.dumps(
-                                        state.draft if is_draft else state.document
-                                    )
+                                    "value": json.dumps(state.draft if is_draft else state.document)
                                 }
                             },
                         }
@@ -250,9 +232,7 @@ class HelperTests(unittest.TestCase):
                 state.requests.append(("PUT", self.path, body))
                 if state.conflict_on_put:
                     state.version += 1
-                    state.document["content"][0]["content"][0]["text"] = (
-                        "Concurrent published edit"
-                    )
+                    state.document["content"][0]["content"][0]["text"] = "Concurrent published edit"
                 if body["version"]["number"] != state.version + 1:
                     self.respond({}, 409)
                     return
@@ -264,9 +244,7 @@ class HelperTests(unittest.TestCase):
                     state.appearance_version += 1
                 elif state.drift == "body":
                     state.document["content"].pop()
-                raw = {"empty": b"", "object": b"{}", "malformed": b"{"}.get(
-                    state.put_reply
-                )
+                raw = {"empty": b"", "object": b"{}", "malformed": b"{"}.get(state.put_reply)
                 self.respond(
                     {"id": "123", "version": {"number": state.version}},
                     state.put_status,
@@ -276,22 +254,20 @@ class HelperTests(unittest.TestCase):
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(
-            target=self.server.serve_forever,
-            kwargs={"poll_interval": 0.01},
-            daemon=True,
+            target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
         ).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         # Keep loopback HTTP requests isolated from ambient shell or OS proxy settings.
-        self.enterContext(
-            patch.object(adf.urllib.request, "getproxies", return_value={})
-        )
+        proxy_patch = patch.object(adf.urllib.request, "getproxies", return_value={})
+        proxy_patch.start()
+        self.addCleanup(proxy_patch.stop)
         self.client = adf.Client(
             f"http://127.0.0.1:{self.server.server_port}/wiki", "Basic test-only"
         )
-        self.load_client = self.enterContext(
-            patch.object(adf, "load_client", return_value=self.client)
-        )
+        load_client_patch = patch.object(adf, "load_client", return_value=self.client)
+        self.load_client = load_client_patch.start()
+        self.addCleanup(load_client_patch.stop)
         self.base = self.root / "base.json"
         self.new = self.root / "new.json"
         self.assertEqual(self.run_command("get", "123", str(self.base))[0], 0)
@@ -307,9 +283,7 @@ class HelperTests(unittest.TestCase):
         return code, stdout.getvalue(), stderr.getvalue()
 
     def put(self):
-        return self.run_command(
-            "put", "123", str(self.base), str(self.new), "Update section"
-        )
+        return self.run_command("put", "123", str(self.base), str(self.new), "Update section")
 
     def writes(self):
         return [request for request in self.state.requests if request[0] == "PUT"]
@@ -326,12 +300,9 @@ class HelperTests(unittest.TestCase):
         method, path, request = self.writes()[0]
         self.assertEqual((method, path), ("PUT", "/wiki/api/v2/pages/123"))
         self.assertEqual(request["body"]["representation"], "atlas_doc_format")
+        self.assertEqual(request["version"], {"number": 18, "message": "Update section"})
         self.assertEqual(
-            request["version"], {"number": 18, "message": "Update section"}
-        )
-        self.assertEqual(
-            (request["id"], request["title"], request["status"]),
-            ("123", "Page title", "current"),
+            (request["id"], request["title"], request["status"]), ("123", "Page title", "current")
         )
         self.assertEqual(set(request), {"id", "title", "status", "body", "version"})
         self.assertEqual(
@@ -357,22 +328,15 @@ class HelperTests(unittest.TestCase):
 
     def test_rejects_wrong_page_and_site_baselines_without_requests(self):
         baseline = json.loads(self.base.read_text())
-        for field, replacement in (
-            ("id", "456"),
-            ("site", "https://another.atlassian.net/wiki"),
-        ):
+        for field, replacement in (("id", "456"), ("site", "https://another.atlassian.net/wiki")):
             with self.subTest(field=field):
-                self.base.write_text(
-                    json.dumps({**baseline, field: replacement}), encoding="utf-8"
-                )
+                self.base.write_text(json.dumps({**baseline, field: replacement}), encoding="utf-8")
                 self.assertEqual(self.put()[0], 1)
                 self.assertEqual(self.state.requests, [])
 
     def test_rejects_divergent_draft_without_writing(self):
         self.state.draft = copy.deepcopy(DOCUMENT)
-        self.state.draft["content"][0]["content"][0]["text"] = (
-            "A collaborator's pending change"
-        )
+        self.state.draft["content"][0]["content"][0]["text"] = "A collaborator's pending change"
         code, _, error = self.put()
         self.assertEqual(code, 1)
         self.assertIn("Unpublished draft differs at /content/0/content/0/text", error)
@@ -389,10 +353,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.writes(), [])
 
     def test_publishes_over_a_draft_that_holds_only_editor_metadata(self):
-        link = {
-            "type": "link",
-            "attrs": {"href": "https://example.atlassian.net/wiki/x/1"},
-        }
+        link = {"type": "link", "attrs": {"href": "https://example.atlassian.net/wiki/x/1"}}
         self.state.document["content"][1]["content"].append(
             {"type": "text", "text": "Linked page", "marks": [link]}
         )
@@ -404,9 +365,7 @@ class HelperTests(unittest.TestCase):
         self.state.draft = copy.deepcopy(self.state.document)
         draft_content = self.state.draft["content"]
         # The published macro has no macroParams; the editor adds one holding only the parent ID.
-        draft_content[2]["attrs"]["parameters"]["macroParams"] = {
-            "_parentId": {"value": "456"}
-        }
+        draft_content[2]["attrs"]["parameters"]["macroParams"] = {"_parentId": {"value": "456"}}
         draft_content[1]["content"][3]["marks"][0]["attrs"]["__confluenceMetadata"] = {
             "linkType": "page",
             "contentTitle": "Cached title",
@@ -449,15 +408,10 @@ class HelperTests(unittest.TestCase):
         for card_type in ("inlineCard", "blockCard", "embedCard"):
             with self.subTest(card_type=card_type):
                 self.state.document = copy.deepcopy(original)
-                card = {
-                    "type": card_type,
-                    "attrs": {"url": "https://example.atlassian.net/x/1"},
-                }
+                card = {"type": card_type, "attrs": {"url": "https://example.atlassian.net/x/1"}}
                 # An inline card goes into the paragraph, a block card into the document.
-                path = (
-                    ["content", 1, "content"]
-                    if card_type == "inlineCard"
-                    else ["content"]
+                path: list[str | int] = (
+                    ["content", 1, "content"] if card_type == "inlineCard" else ["content"]
                 )
                 parent = reduce(getitem, path, self.state.document)
                 parent.append(card)
@@ -484,10 +438,7 @@ class HelperTests(unittest.TestCase):
     def test_draft_check_ignores_editor_metadata_on_the_published_side_too(self):
         link = {
             "type": "link",
-            "attrs": {
-                "href": "https://example.atlassian.net/x/1",
-                "__confluenceMetadata": {},
-            },
+            "attrs": {"href": "https://example.atlassian.net/x/1", "__confluenceMetadata": {}},
         }
         self.state.document["content"][1]["content"].append(
             {"type": "text", "text": "Linked page", "marks": [link]}
@@ -510,9 +461,9 @@ class HelperTests(unittest.TestCase):
         current = self.client.page("123")
         # The editor adds a parent ID next to existing macro parameters.
         self.state.draft = copy.deepcopy(self.state.document)
-        self.state.draft["content"][2]["attrs"]["parameters"]["macroParams"][
-            "_parentId"
-        ] = {"value": "456"}
+        self.state.draft["content"][2]["attrs"]["parameters"]["macroParams"]["_parentId"] = {
+            "value": "456"
+        }
         self.client.check_draft("123", current)
         # Cached link metadata on a mark that is not a link is a real difference.
         self.state.draft = copy.deepcopy(self.state.document)
@@ -541,12 +492,8 @@ class HelperTests(unittest.TestCase):
         current = self.client.page("123")
         self.state.draft = copy.deepcopy(self.state.document)
         attrs = self.state.draft["content"][1]["content"][3]["marks"][0]["attrs"]
-        attrs.update(
-            {"href": "https://example.atlassian.net/x/2", "__confluenceMetadata": {}}
-        )
-        with self.assertRaisesRegex(
-            adf.ConfluenceError, "/content/1/content/3/marks/0/attrs/href"
-        ):
+        attrs.update({"href": "https://example.atlassian.net/x/2", "__confluenceMetadata": {}})
+        with self.assertRaisesRegex(adf.ConfluenceError, "/content/1/content/3/marks/0/attrs/href"):
             self.client.check_draft("123", current)
 
     @unittest.skipIf(
@@ -558,16 +505,11 @@ class HelperTests(unittest.TestCase):
             nested = [leaf]
             for _ in range(3000):
                 nested = [nested]
-            return {
-                "type": "doc",
-                "version": 1,
-                "content": [{"attrs": {"blob": nested}}],
-            }
+            return {"type": "doc", "version": 1, "content": [{"attrs": {"blob": nested}}]}
 
         self.assertEqual(adf.differences(build(0), build(0)), [])
         self.assertEqual(
-            adf.differences(build(0), build(1)),
-            ["(nesting too deep to locate the rest)"],
+            adf.differences(build(0), build(1)), ["(nesting too deep to locate the rest)"]
         )
 
     def test_editor_metadata_does_not_hide_a_pending_edit_in_the_same_draft(self):
@@ -584,9 +526,7 @@ class HelperTests(unittest.TestCase):
         }
         code, output, error = self.put()
         self.assertEqual(code, 1)
-        self.assertIn(
-            "Unpublished draft differs at /content/2/attrs/parameters;", error
-        )
+        self.assertIn("Unpublished draft differs at /content/2/attrs/parameters;", error)
         # Paths stop at macro parameters: their keys and values can be page data.
         self.assertNotIn("pending-collaborator", output + error)
         self.assertEqual(self.writes(), [])
@@ -598,9 +538,7 @@ class HelperTests(unittest.TestCase):
             {
                 "type": "text",
                 "text": "Page link",
-                "marks": [
-                    {"type": "link", "attrs": {"href": page + "/Page+title#top"}}
-                ],
+                "marks": [{"type": "link", "attrs": {"href": page + "/Page+title#top"}}],
             }
         )
         self.new.write_text(json.dumps(sent), encoding="utf-8")
@@ -642,10 +580,7 @@ class HelperTests(unittest.TestCase):
             (page, page + "/Page+title"),
             (page, page + "/"),
             # Only absolute lowercase https URLs with a space key match.
-            (
-                "/wiki/spaces/KEY/pages/2878439433/Page+title",
-                "/wiki/spaces/KEY/pages/2878439433",
-            ),
+            ("/wiki/spaces/KEY/pages/2878439433/Page+title", "/wiki/spaces/KEY/pages/2878439433"),
             (
                 page.replace("https://", "HTTPS://") + "/Page+title",
                 page.replace("https://", "HTTPS://"),
@@ -664,18 +599,9 @@ class HelperTests(unittest.TestCase):
                 "https://example.net/r?next=" + page + "/Page+title",
                 "https://example.net/r?next=" + page,
             ),
-            (
-                page.replace("2878439433", "١٢") + "/Page+title",
-                page.replace("2878439433", "١٢"),
-            ),
-            (
-                page.replace("2878439433", "abc") + "/Page+title",
-                page.replace("2878439433", "abc"),
-            ),
-            (
-                page.replace("/spaces/", "/x/") + "/Page+title",
-                page.replace("/spaces/", "/x/"),
-            ),
+            (page.replace("2878439433", "١٢") + "/Page+title", page.replace("2878439433", "١٢")),
+            (page.replace("2878439433", "abc") + "/Page+title", page.replace("2878439433", "abc")),
+            (page.replace("/spaces/", "/x/") + "/Page+title", page.replace("/spaces/", "/x/")),
         ):
             with self.subTest(rejected=stored_href):
                 sent_mark["href"] = sent_href
@@ -684,8 +610,7 @@ class HelperTests(unittest.TestCase):
                 code, output, _ = self.run_command(*command)
                 self.assertEqual(code, 1)
                 self.assertIn(
-                    "Stored ADF differs at: /content/0/content/1/marks/0/attrs/href",
-                    output,
+                    "Stored ADF differs at: /content/0/content/1/marks/0/attrs/href", output
                 )
 
     def test_differences_never_report_equal_when_the_serialized_texts_differ(self):
@@ -696,7 +621,7 @@ class HelperTests(unittest.TestCase):
             self.assertEqual(adf.differences(left, right), ["(location unknown)"])
 
     def test_differences_report_only_values_that_differ(self):
-        left = {
+        left: dict[str, Any] = {
             "type": "doc",
             "version": 1,
             "content": [{"attrs": {"same": None, "changed": 1}}],
@@ -722,9 +647,7 @@ class HelperTests(unittest.TestCase):
                 ],
             }
         )
-        document["content"][2]["attrs"]["parameters"]["macroParams"] = {
-            "_parentId": {"value": "1"}
-        }
+        document["content"][2]["attrs"]["parameters"]["macroParams"] = {"_parentId": {"value": "1"}}
         original = copy.deepcopy(document)
         adf.without_editor_metadata(document)
         adf.without_page_link_titles(document)
@@ -733,9 +656,7 @@ class HelperTests(unittest.TestCase):
     def test_verify_distinguishes_an_added_null_attribute_from_an_absent_one(self):
         self.assertEqual(self.put()[0], 0)
         self.state.document["content"][0]["attrs"]["addedByEditor"] = None
-        code, output, _ = self.run_command(
-            "verify", "123", str(self.base), str(self.new)
-        )
+        code, output, _ = self.run_command("verify", "123", str(self.base), str(self.new))
         self.assertEqual(code, 1)
         self.assertIn("Stored ADF differs at: /content/0/attrs/addedByEditor", output)
 
@@ -753,9 +674,7 @@ class HelperTests(unittest.TestCase):
                 try:
                     code, output, _ = self.run_command(*command)
                     self.assertEqual(code, 1)
-                    self.assertIn(
-                        f"Stored ADF differs at: /content/0/attrs/{key}", output
-                    )
+                    self.assertIn(f"Stored ADF differs at: /content/0/attrs/{key}", output)
                 finally:
                     attrs[key] = original
 
@@ -764,12 +683,12 @@ class HelperTests(unittest.TestCase):
         right = {"type": "doc", "version": 1, "content": [{"attrs": {"a/b~c\nd": 2}}]}
         self.assertEqual(adf.differences(left, right), ["/content/0/attrs/a~1b~0c\\nd"])
         # A Unicode line separator would also start a new line in a terminal.
-        left["content"][0]["attrs"] = {"k ": 1}
-        right["content"][0]["attrs"] = {"k ": 2}
+        left["content"][0]["attrs"] = {"k\u2028": 1}
+        right["content"][0]["attrs"] = {"k\u2028": 2}
         self.assertEqual(adf.differences(left, right), ["/content/0/attrs/k\\u2028"])
 
     def test_difference_paths_stop_at_list_shaped_macro_parameters(self):
-        left = {
+        left: dict[str, Any] = {
             "type": "doc",
             "version": 1,
             "content": [{"attrs": {"parameters": [{"secret-key": 1}]}}],
@@ -781,19 +700,10 @@ class HelperTests(unittest.TestCase):
     def test_difference_paths_follow_sorted_keys(self):
         # Eight keys make an accidentally sorted set order unlikely.
         keys = "hgfedcba"
-        left = {
-            "type": "doc",
-            "version": 1,
-            "content": [{"attrs": dict.fromkeys(keys, 1)}],
-        }
-        right = {
-            "type": "doc",
-            "version": 1,
-            "content": [{"attrs": dict.fromkeys(keys, 2)}],
-        }
+        left = {"type": "doc", "version": 1, "content": [{"attrs": dict.fromkeys(keys, 1)}]}
+        right = {"type": "doc", "version": 1, "content": [{"attrs": dict.fromkeys(keys, 2)}]}
         self.assertEqual(
-            adf.differences(left, right),
-            [f"/content/0/attrs/{key}" for key in "abcdefgh"],
+            adf.differences(left, right), [f"/content/0/attrs/{key}" for key in "abcdefgh"]
         )
 
     def test_verify_drops_titles_only_from_link_marks(self):
@@ -804,14 +714,16 @@ class HelperTests(unittest.TestCase):
         ]
         self.new.write_text(json.dumps(sent), encoding="utf-8")
         self.assertEqual(self.put()[0], 0)
-        self.state.document["content"][0]["content"][0]["marks"][0]["attrs"]["href"] = (
-            page
-        )
+        self.state.document["content"][0]["content"][0]["marks"][0]["attrs"]["href"] = page
         code, _, _ = self.run_command("verify", "123", str(self.base), str(self.new))
         self.assertEqual(code, 1)
 
     def test_difference_report_is_capped_and_names_length_changes(self):
-        left = {"type": "doc", "version": 1, "content": [{"n": 1} for _ in range(7)]}
+        left: dict[str, Any] = {
+            "type": "doc",
+            "version": 1,
+            "content": [{"n": 1} for _ in range(7)],
+        }
         right = copy.deepcopy(left)
         for node in right["content"][1:]:
             node["n"] = 2
@@ -858,9 +770,7 @@ class HelperTests(unittest.TestCase):
         stored[0]["content"][0]["marks"][0]["attrs"]["href"] = page
         for paragraph in stored[1:]:
             paragraph["content"][0]["text"] = "Changed"
-        code, output, _ = self.run_command(
-            "verify", "123", str(self.base), str(self.new)
-        )
+        code, output, _ = self.run_command("verify", "123", str(self.base), str(self.new))
         self.assertEqual(code, 1)
         self.assertNotIn("attrs/href", output)
         self.assertIn("/content/1/content/0/text", output)
@@ -879,9 +789,7 @@ class HelperTests(unittest.TestCase):
         self.new.write_text(json.dumps(sent), encoding="utf-8")
         self.assertEqual(self.put()[0], 0)
         self.state.document["content"][0]["content"][0]["text"] = "Changed"
-        code, output, _ = self.run_command(
-            "verify", "123", str(self.base), str(self.new)
-        )
+        code, output, _ = self.run_command("verify", "123", str(self.base), str(self.new))
         self.assertEqual(code, 1)
         self.assertIn("Stored ADF differs at: /content/0/content/0/text\n", output)
 
@@ -900,15 +808,14 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.put()[0], 0)
         # Drop titles from only 6 of 7 links (past the 5-path display cap).
         for index in range(1, 7):
-            self.state.document["content"][0]["content"][index]["marks"][0]["attrs"][
-                "href"
-            ] = f"{page}{index}"
+            self.state.document["content"][0]["content"][index]["marks"][0]["attrs"]["href"] = (
+                f"{page}{index}"
+            )
         command = ("verify", "123", str(self.base), str(self.new))
         code, output, _ = self.run_command(*command)
         self.assertEqual(code, 1)
         self.assertIn(
-            "mismatch is limited to page-link titles dropped from only some links",
-            output,
+            "mismatch is limited to page-link titles dropped from only some links", output
         )
         # Adding a bad link target or real content change clears that diagnosis.
         self.state.document["content"][0]["content"][7]["marks"][0]["attrs"]["href"] = (
@@ -938,9 +845,7 @@ class HelperTests(unittest.TestCase):
         # Tilde paths expand consistently across get and subsequent offline diff (cross-platform).
         fake_home = self.root / "fake-home"
         fake_home.mkdir()
-        with patch.dict(
-            os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}
-        ):
+        with patch.dict(os.environ, {"HOME": str(fake_home), "USERPROFILE": str(fake_home)}):
             code, _, error = self.run_command("get", "123", "~/private/base.json")
             self.assertEqual((code, error), (0, ""))
             self.assertTrue((fake_home / "private/base.json").is_file())
@@ -952,26 +857,18 @@ class HelperTests(unittest.TestCase):
 
         # Unresolvable ~user paths report clean CLI errors on all platforms.
         with patch.object(
-            Path,
-            "expanduser",
-            side_effect=RuntimeError("Could not determine home directory."),
+            Path, "expanduser", side_effect=RuntimeError("Could not determine home directory.")
         ):
             for cmd in (
                 ("get", "123", "~nonexistent_council_user_xyz/base.json"),
-                (
-                    "diff",
-                    "~nonexistent_council_user_xyz/base.json",
-                    str(self.new),
-                ),
+                ("diff", "~nonexistent_council_user_xyz/base.json", str(self.new)),
             ):
                 with self.subTest(cmd=cmd):
                     code, _, error = self.run_command(*cmd)
                     self.assertEqual(code, 1)
                     self.assertIn("Cannot expand path", error)
 
-    def test_comments_fetches_all_statuses_paginates_under_gateway_and_validates_payload(
-        self,
-    ):
+    def test_comments_fetches_all_statuses_paginates_under_gateway_and_validates_payload(self):
         self.client = adf.Client(
             f"http://127.0.0.1:{self.server.server_port}/ex/confluence/cloud-id/wiki",
             "Basic test-only",
@@ -1003,13 +900,11 @@ class HelperTests(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertEqual(
             json.loads(output),
-            self.state.comment_pages["start"][0]
-            + self.state.comment_pages["second"][0],
+            self.state.comment_pages["start"][0] + self.state.comment_pages["second"][0],
         )
         first_query = parse_qs(urlsplit(self.state.requests[0][1]).query)
         self.assertEqual(
-            set(first_query["resolution-status"]),
-            {"open", "reopened", "resolved", "dangling"},
+            set(first_query["resolution-status"]), {"open", "reopened", "resolved", "dangling"}
         )
         self.assertEqual(
             self.state.requests[1][1],
@@ -1040,10 +935,7 @@ class HelperTests(unittest.TestCase):
         self.state.comment_next_link = None
         for bad_payload, expected_message in (
             ([], "Invalid comment pagination payload"),
-            (
-                {"results": [], "_links": {"next": 123}},
-                "Invalid comment pagination metadata",
-            ),
+            ({"results": [], "_links": {"next": 123}}, "Invalid comment pagination metadata"),
         ):
             with self.subTest(bad_payload=bad_payload):
                 self.state.comment_raw_payload = bad_payload
@@ -1052,7 +944,7 @@ class HelperTests(unittest.TestCase):
                 self.assertIn(expected_message, error)
         self.state.comment_raw_payload = None
 
-    def test_diff_lists_all_changed_paths_aligns_insertions_and_tracks_annotations(
+    def test_diff_lists_all_changed_paths_aligns_insertions_and_tracks_annotations(  # noqa: PLR0915 - exercises diff alignment, escaping, and annotation scenarios
         self,
     ):
         updated = copy.deepcopy(DOCUMENT)
@@ -1090,20 +982,13 @@ class HelperTests(unittest.TestCase):
         ):
             with self.subTest(special_id=special_id):
                 injected_base = copy.deepcopy(DOCUMENT)
-                injected_base["content"][1]["content"][1]["marks"][1]["attrs"]["id"] = (
-                    special_id
-                )
+                injected_base["content"][1]["content"][1]["marks"][1]["attrs"]["id"] = special_id
                 self.base.write_text(json.dumps(injected_base), encoding="utf-8")
-                code, output, error = self.run_command(
-                    "diff", str(self.base), str(self.new)
-                )
+                code, output, error = self.run_command("diff", str(self.base), str(self.new))
                 self.assertEqual((code, error), (0, ""))
                 self.assertIn(expected, output)
                 self.assertEqual(
-                    sum(
-                        line.startswith("Removed annotation IDs:")
-                        for line in output.splitlines()
-                    ),
+                    sum(line.startswith("Removed annotation IDs:") for line in output.splitlines()),
                     1,
                 )
         self.base.write_text(json.dumps(DOCUMENT), encoding="utf-8")
@@ -1151,18 +1036,16 @@ class HelperTests(unittest.TestCase):
         self.assertIn("/content (deleted base[1])", output)
         self.assertIn("/content (inserted new[4])", output)
 
-        # Large page (>=200 nodes) with many identical empty paragraphs aligns cleanly (autojunk=False).
+        # Large page (>=200 nodes) with many identical empty paragraphs aligns cleanly
+        # with autojunk=False.
         empty = {"type": "paragraph"}
-        big_base = {
+        big_base: dict[str, Any] = {
             "type": "doc",
             "version": 1,
             "content": [
                 empty
                 if idx % 10 == 0
-                else {
-                    "type": "paragraph",
-                    "content": [{"type": "text", "text": f"p{idx}"}],
-                }
+                else {"type": "paragraph", "content": [{"type": "text", "text": f"p{idx}"}]}
                 for idx in range(250)
             ],
         }
@@ -1175,9 +1058,7 @@ class HelperTests(unittest.TestCase):
         big_new_path = self.root / "big-new.json"
         big_base_path.write_text(json.dumps(big_base), encoding="utf-8")
         big_new_path.write_text(json.dumps(big_new), encoding="utf-8")
-        code, output, error = self.run_command(
-            "diff", str(big_base_path), str(big_new_path)
-        )
+        code, output, error = self.run_command("diff", str(big_base_path), str(big_new_path))
         self.assertEqual((code, error), (0, ""))
         self.assertIn("/content (inserted new[10])", output)
         self.assertIn("/content/11->12/content/0/text", output)
@@ -1195,7 +1076,7 @@ class HelperTests(unittest.TestCase):
         for drift in ("body", "appearance"):
             with self.subTest(drift=drift):
                 self.state.document = copy.deepcopy(DOCUMENT)
-                self.state.version = 17
+                self.state.version = INITIAL_VERSION
                 self.state.appearance = "full-width"
                 self.state.appearance_version = 3
                 self.state.requests.clear()
@@ -1205,9 +1086,7 @@ class HelperTests(unittest.TestCase):
                 self.assertIn("Verification failed", error)
                 self.assertEqual(len(self.writes()), 1)
 
-    def test_verify_ignores_mark_order_but_detects_node_removal_and_extra_versions(
-        self,
-    ):
+    def test_verify_ignores_mark_order_but_detects_node_removal_and_extra_versions(self):
         self.assertEqual(self.put()[0], 0)
         self.state.document["content"][1]["content"][1]["marks"].reverse()
         command = ("verify", "123", str(self.base), str(self.new))
@@ -1224,10 +1103,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.base.read_bytes(), original)
 
     def test_verify_detects_opaque_parameter_order_and_json_type_changes(self):
-        self.state.document["content"][2]["attrs"]["parameters"]["marks"] = [
-            "alpha",
-            "beta",
-        ]
+        self.state.document["content"][2]["attrs"]["parameters"]["marks"] = ["alpha", "beta"]
         self.base.unlink()
         self.assertEqual(self.run_command("get", "123", str(self.base))[0], 0)
         document = copy.deepcopy(self.state.document)
@@ -1243,10 +1119,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.run_command(*command)[0], 1)
 
     def test_opaque_macro_mark_parameter_change_is_published(self):
-        self.state.document["content"][2]["attrs"]["parameters"]["marks"] = [
-            "alpha",
-            "beta",
-        ]
+        self.state.document["content"][2]["attrs"]["parameters"]["marks"] = ["alpha", "beta"]
         self.base.unlink()
         self.assertEqual(self.run_command("get", "123", str(self.base))[0], 0)
         document = copy.deepcopy(self.state.document)
@@ -1255,8 +1128,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.put()[0], 0)
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(
-            self.state.document["content"][2]["attrs"]["parameters"]["marks"],
-            ["beta", "alpha"],
+            self.state.document["content"][2]["attrs"]["parameters"]["marks"], ["beta", "alpha"]
         )
 
     def test_diagnostics_do_not_interpret_opaque_macro_parameters_as_adf(self):
@@ -1288,11 +1160,7 @@ class HelperTests(unittest.TestCase):
         malformed_cells = copy.deepcopy(DOCUMENT)
         malformed_cells["content"][3]["content"][0]["content"] = [
             {"type": "tableCell", "attrs": None, "content": []},
-            {
-                "type": "tableHeader",
-                "attrs": {"colspan": "2", "rowspan": True},
-                "content": [],
-            },
+            {"type": "tableHeader", "attrs": {"colspan": "2", "rowspan": True}, "content": []},
         ]
         self.assertEqual(adf.statistics(malformed_cells)["mergedCells"], 0)
 
@@ -1307,9 +1175,7 @@ class HelperTests(unittest.TestCase):
                 self.assertEqual(self.put()[0], 1)
                 self.assertEqual(self.state.requests, [])
 
-    def test_errors_and_redirects_do_not_echo_response_secrets_or_follow_redirects(
-        self,
-    ):
+    def test_errors_and_redirects_do_not_echo_response_secrets_or_follow_redirects(self):
         for status in (401, 409, 302):
             with self.subTest(status=status):
                 self.state.requests.clear()
@@ -1332,18 +1198,13 @@ class HelperTests(unittest.TestCase):
                 code, _, error = self.put()
                 self.assertEqual(code, 1)
                 self.assertIn(
-                    "TLS certificate verification failed "
-                    "(unable to get local issuer certificate)",
+                    "TLS certificate verification failed (unable to get local issuer certificate)",
                     error,
                 )
                 # The per-command fix comes before the global one left to the user.
-                self.assertLess(
-                    error.index("SSL_CERT_FILE"), error.index("Install Certificates")
-                )
+                self.assertLess(error.index("SSL_CERT_FILE"), error.index("Install Certificates"))
         without_reason = ssl.SSLCertVerificationError("certificate verify failed")
-        with patch.object(
-            self.client.opener, "open", side_effect=URLError(without_reason)
-        ):
+        with patch.object(self.client.opener, "open", side_effect=URLError(without_reason)):
             code, _, error = self.put()
         self.assertEqual(code, 1)
         self.assertIn("verification failed (certificate rejected)", error)
@@ -1376,9 +1237,7 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(self.run_command("get", "123", str(self.base))[0], 0)
         self.assertEqual(self.put()[0], 0)
         self.state.appearance = {"flags": [1, 0]}
-        code, output, _ = self.run_command(
-            "verify", "123", str(self.base), str(self.new)
-        )
+        code, output, _ = self.run_command("verify", "123", str(self.base), str(self.new))
         self.assertEqual(code, 1)
         self.assertIn("appearance unchanged: False", output)
 
@@ -1386,7 +1245,7 @@ class HelperTests(unittest.TestCase):
         for reply in ("empty", "object", "malformed", "truncated"):
             with self.subTest(reply=reply):
                 self.state.document = copy.deepcopy(DOCUMENT)
-                self.state.version = 17
+                self.state.version = INITIAL_VERSION
                 self.state.requests.clear()
                 self.state.put_reply = reply
                 code, output, error = self.put()
@@ -1394,8 +1253,7 @@ class HelperTests(unittest.TestCase):
                 self.assertIn("v17 -> v18", output)
                 self.assertEqual(len(self.writes()), 1)
                 self.assertEqual(
-                    self.state.document["content"][0]["content"][0]["text"],
-                    "Requested change",
+                    self.state.document["content"][0]["content"][0]["text"], "Requested change"
                 )
                 self.assertEqual(
                     self.state.requests[-2][0:2],
@@ -1403,17 +1261,10 @@ class HelperTests(unittest.TestCase):
                 )
 
     def test_failed_read_after_write_is_reported_without_secrets_or_another_write(self):
-        for failure in (
-            502,
-            "malformed",
-            "truncated",
-            "null-body",
-            "null-adf",
-            "null-links",
-        ):
+        for failure in (502, "malformed", "truncated", "null-body", "null-adf", "null-links"):
             with self.subTest(failure=failure):
                 self.state.document = copy.deepcopy(DOCUMENT)
-                self.state.version = 17
+                self.state.version = INITIAL_VERSION
                 self.state.requests.clear()
                 self.state.after_write_error = failure
                 code, output, error = self.put()
@@ -1438,15 +1289,11 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(len(self.writes()), 1)
         self.assertIn("HTTP 409", error)
         self.assertEqual(
-            self.state.document["content"][0]["content"][0]["text"],
-            "Concurrent published edit",
+            self.state.document["content"][0]["content"][0]["text"], "Concurrent published edit"
         )
 
     def test_follows_query_relative_property_links_beyond_two_pages(self):
-        self.state.property_pages = {
-            "start": "?cursor=second",
-            "second": "?cursor=third",
-        }
+        self.state.property_pages = {"start": "?cursor=second", "second": "?cursor=third"}
         path = self.root / "paginated.json"
         self.assertEqual(self.run_command("get", "123", str(path))[0], 0)
         snapshot = json.loads(path.read_text())
@@ -1484,9 +1331,7 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(client.site, "https://example.atlassian.net/wiki")
         self.assertEqual(client.auth, "Basic cmVhZGVyQGV4YW1wbGUuY29tOnRlc3QtdG9rZW4=")
         self.assertEqual(
-            adf.normalize_site(
-                "https://api.atlassian.com/ex/confluence/cloud-id/wiki/"
-            ),
+            adf.normalize_site("https://api.atlassian.com/ex/confluence/cloud-id/wiki/"),
             "https://api.atlassian.com/ex/confluence/cloud-id/wiki",
         )
 
@@ -1511,8 +1356,7 @@ class ConfigurationTests(unittest.TestCase):
             )
             with patch.dict(os.environ, {}, clear=True):
                 self.assertEqual(
-                    adf.load_client(path, "custom").site,
-                    "https://example.atlassian.net/wiki",
+                    adf.load_client(path, "custom").site, "https://example.atlassian.net/wiki"
                 )
                 with self.assertRaises(ValueError):
                     adf.load_client()

@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from test_snapshot import SCRIPT, GitTestCase
 
@@ -11,6 +12,12 @@ DELEGATION = ("--delegation", "task", "child", "run")
 
 
 class ReviewTests(GitTestCase):
+    thread: dict[str, Any]
+    message: dict[str, Any]
+    original: dict[str, Any]
+    status: dict[str, Any]
+    summary: str
+
     def setUp(self):
         super().setUp()
         self.env.update(
@@ -28,9 +35,7 @@ class ReviewTests(GitTestCase):
         )
         cli.chmod(0o700)
         self.env.update(
-            XDG_STATE_HOME=str(self.repo.parent),
-            T3CODE_CLI_PATH=str(cli),
-            SHOW=str(self.show),
+            XDG_STATE_HOME=str(self.repo.parent), T3CODE_CLI_PATH=str(cli), SHOW=str(self.show)
         )
 
     def command(self, *args, thread="parent", status=None, reject=False, run="run"):
@@ -44,10 +49,8 @@ class ReviewTests(GitTestCase):
                 "status": "running",
                 "pendingRequestCount": 0,
             }
-            self.show.write_text(
-                json.dumps({"thread": self.thread, "messages": [], "error": None})
-            )
-        result = subprocess.run(
+            self.show.write_text(json.dumps({"thread": self.thread, "messages": [], "error": None}))
+        result = subprocess.run(  # noqa: S603 - runs local review script under current Python
             [sys.executable, REVIEW, *args],
             check=False,
             cwd=self.repo,
@@ -76,13 +79,10 @@ class ReviewTests(GitTestCase):
             verdict=verdict,
             objections=["missing docs"] if verdict == "HOLD" else [],
         )
-        self.message = {"role": "assistant", "runId": "run", "text": json.dumps(answer)}
+        self.summary = json.dumps(answer)
+        self.message = {"role": "assistant", "runId": "run", "text": self.summary}
         self.thread.update(status="completed", activeRunId=None)
-        self.original = {
-            "thread": self.thread,
-            "messages": [self.message],
-            "error": None,
-        }
+        self.original = {"thread": self.thread, "messages": [self.message], "error": None}
         self.show.write_text(json.dumps(self.original))
         self.status = {
             "taskId": "task",
@@ -95,7 +95,7 @@ class ReviewTests(GitTestCase):
             "hasPendingChildRuns": False,
             "hasPendingQuestion": False,
             "pendingApproval": None,
-            "summary": self.message["text"],
+            "summary": self.summary,
         }
         return request
 
@@ -106,9 +106,7 @@ class ReviewTests(GitTestCase):
         self.assertEqual(first["worktree"], [])
         self.assertEqual(first["context_changes"], [])
         self.assertEqual(first["original_review"]["verdict"], "HOLD")
-        self.command(
-            "compare", request, *SCOPE, *DELEGATION, status=self.status, reject=True
-        )
+        self.command("compare", request, *SCOPE, *DELEGATION, status=self.status, reject=True)
         self.git("add", "tracked")
         self.assertEqual(self.compare(request), first)
         (self.repo / "README.md").write_text("new")
@@ -119,24 +117,22 @@ class ReviewTests(GitTestCase):
 
     def test_requires_matching_original_delegation_and_request(self):
         old = self.reviewed()
-        previous = self.status.copy()
+        previous_summary = self.summary
         request = self.reviewed()
         self.assertNotEqual(old, request)
 
         def reject(status):
             self.show.write_text(json.dumps(self.original))
-            self.command(
-                "compare", request, *SCOPE, *DELEGATION, status=status, reject=True
-            )
+            self.command("compare", request, *SCOPE, *DELEGATION, status=status, reject=True)
 
-        reject({**self.status, "summary": self.message["text"] + " "})
+        reject({**self.status, "summary": self.summary + " "})
         for key in ("childThreadId", "childRunId", "latestTerminalRunId", "taskId"):
             reject({**self.status, key: "foreign"})
         reject({**self.status, "hasPendingChildRuns": True})
         reject({**self.status, "hasPendingQuestion": True})
         reject({**self.status, "pendingApproval": {"runId": "run"}})
         reject({**self.status, "latestTerminalStatus": "failed"})
-        for item, key in (
+        mutations: tuple[tuple[dict[str, Any], str], ...] = (
             (self.original, "error"),
             (self.thread, "activeRunId"),
             (self.thread, "pendingRequestCount"),
@@ -145,41 +141,38 @@ class ReviewTests(GitTestCase):
             (self.thread, "threadId"),
             (self.message, "runId"),
             (self.message, "role"),
-        ):
+        )
+        for item, key in mutations:
             saved = item[key]
             item[key] = "foreign"
             reject(self.status)
             item[key] = saved
         for bad in (
-            previous["summary"],
+            previous_summary,
             "Done",
             '{"verdict":"PASS"}',
-            self.status["summary"].replace('"HOLD"', '"HOLD","verdict":"PASS"'),
+            self.summary.replace('"HOLD"', '"HOLD","verdict":"PASS"'),
         ):
             self.message["text"] = bad
             reject({**self.status, "summary": bad})
         self.assertIsNone(self.compare(request)["original_review"])
-        self.message["text"] = self.status["summary"]
+        self.message["text"] = self.summary
         self.show.write_text(json.dumps(self.original))
         self.assertEqual(
-            self.compare(request, *DELEGATION, status=self.status)["original_review"][
-                "verdict"
-            ],
+            self.compare(request, *DELEGATION, status=self.status)["original_review"]["verdict"],
             "HOLD",
         )
 
     def test_recheck_requires_the_original_answer_and_run(self):
         request = self.reviewed(verdict="PASS")
         self.assertEqual(
-            self.compare(request, *DELEGATION, status=self.status)["original_review"][
-                "verdict"
-            ],
+            self.compare(request, *DELEGATION, status=self.status)["original_review"]["verdict"],
             "PASS",
         )
-        self.message["text"] = self.message["text"].replace('"PASS"', '"HOLD"')
+        self.message["text"] = self.summary.replace('"PASS"', '"HOLD"')
         self.show.write_text(json.dumps(self.original))
         self.command("compare", request, *SCOPE, reject=True)
-        self.message["text"] = self.status["summary"]
+        self.message["text"] = self.summary
         self.thread["latestRunId"] = "later"
         self.show.write_text(json.dumps(self.original))
         self.command("compare", request, *SCOPE, reject=True)
@@ -190,22 +183,13 @@ class ReviewTests(GitTestCase):
         result = self.compare(request, *DELEGATION, status=self.status)
         self.assertEqual(result["worktree"], ["README.md"])
         self.assertEqual(result["original_review"]["verdict"], "HOLD")
-        self.assertEqual(
-            self.compare(request)["original_review"]["objections"], ["missing docs"]
-        )
-        for field, context in (
-            ("task", ("other", *SCOPE[1:])),
-            ("scope", (*SCOPE[:2], "other")),
-        ):
+        self.assertEqual(self.compare(request)["original_review"]["objections"], ["missing docs"])
+        for field, context in (("task", ("other", *SCOPE[1:])), ("scope", (*SCOPE[:2], "other"))):
             changed = json.loads(self.command("compare", request, *context))
             self.assertEqual(changed["context_changes"], [field])
 
     def test_conflicting_or_empty_message_decisions_are_invalid(self):
-        for options in (
-            ("--amend", "x", "--keep", "x"),
-            ("--keep", ""),
-            ("--amend", SCOPE[0]),
-        ):
+        for options in (("--amend", "x", "--keep", "x"), ("--keep", ""), ("--amend", SCOPE[0])):
             self.command("request", *SCOPE, *options, reject=True)
 
     def test_two_distinct_measurements_and_immutable_request(self):
@@ -226,15 +210,11 @@ class ReviewTests(GitTestCase):
         request = self.reviewed(verdict=None)
         before = self.compare(request, *DELEGATION, status=self.status)
         self.assertIsNone(before["original_review"]["verdict"])
-        self.assertEqual(
-            self.compare(request, "--keep", "question")["context_changes"], []
-        )
+        self.assertEqual(self.compare(request, "--keep", "question")["context_changes"], [])
         self.assertEqual(
             self.compare(request, "--amend", "correction")["context_changes"], ["amend"]
         )
-        self.assertEqual(
-            self.compare(request, "--index", "tracked")["context_changes"], ["index"]
-        )
+        self.assertEqual(self.compare(request, "--index", "tracked")["context_changes"], ["index"])
         self.git("commit", "--allow-empty", "-qm", "new base")
         now = self.compare(request)
         self.assertEqual(now["worktree"], [])
@@ -243,13 +223,9 @@ class ReviewTests(GitTestCase):
 
     def test_amendment_cannot_be_dropped_or_reclassified(self):
         request = self.reviewed("--amend", "correction")
-        self.assertEqual(
-            self.compare(request, "--amend", "correction")["context_changes"], []
-        )
+        self.assertEqual(self.compare(request, "--amend", "correction")["context_changes"], [])
         self.assertEqual(self.compare(request)["context_changes"], ["amend"])
-        self.assertIn(
-            "amend", self.compare(request, "--keep", "correction")["context_changes"]
-        )
+        self.assertIn("amend", self.compare(request, "--keep", "correction")["context_changes"])
 
     def test_full_index_against_selected_paths_and_base_without_git_writes(self):
         new = self.repo / "new\nfile"
@@ -266,9 +242,7 @@ class ReviewTests(GitTestCase):
         result = self.compare(request, *paths, *DELEGATION, status=self.status)
         self.assertEqual(result["index"], ["extra"])
         self.assertEqual(result["worktree"], [])
-        self.assertEqual(
-            before, {p: p.read_bytes() for p in state.rglob("*") if p.is_file()}
-        )
+        self.assertEqual(before, {p: p.read_bytes() for p in state.rglob("*") if p.is_file()})
         self.git("rm", "--cached", "-q", "extra")
         self.assertEqual(self.compare(request, *paths)["index"], [])
         new.write_bytes(b"staged other")
@@ -280,7 +254,7 @@ class ReviewTests(GitTestCase):
             "--cacheinfo",
             "100644",
             subprocess.check_output(
-                ["git", "rev-parse", "HEAD:tracked"],
+                ["git", "rev-parse", "HEAD:tracked"],  # noqa: S607 - resolves git from PATH in temp test repo
                 cwd=self.repo,
                 env=self.env,
                 text=True,
@@ -313,7 +287,10 @@ class ReviewTests(GitTestCase):
         request = self.reviewed(*paths)
         self.git("add", "tracked")
         reviewed = subprocess.check_output(
-            ["git", "rev-parse", ":tracked"], cwd=self.repo, env=self.env, text=True
+            ["git", "rev-parse", ":tracked"],  # noqa: S607 - resolves git from PATH in temp test repo
+            cwd=self.repo,
+            env=self.env,
+            text=True,
         ).strip()
         self.file.write_bytes(b"unexpected")
         self.git("add", "tracked")

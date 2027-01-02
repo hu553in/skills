@@ -33,12 +33,17 @@ class GitTestCase(unittest.TestCase):
         self.git("add", ".")
 
     def git(self, *args):
-        subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True)
+        subprocess.run(  # noqa: S603 - invokes git with fixed test subcommands
+            ["git", *args],  # noqa: S607 - resolves git from PATH in temp test repo
+            cwd=self.repo,
+            env=self.env,
+            check=True,
+        )
 
 
 class SnapshotTests(GitTestCase):
     def snapshot(self):
-        digest = subprocess.check_output(
+        digest = subprocess.check_output(  # noqa: S603 - runs local snapshot script under current Python
             [sys.executable, SCRIPT], cwd=self.repo, env=self.env, text=True
         ).strip()
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
@@ -61,11 +66,7 @@ class SnapshotTests(GitTestCase):
         (self.repo / "ignored.log").write_bytes(b"ignored")
 
         def git_state():
-            return {
-                p: p.read_bytes()
-                for p in (self.repo / ".git").rglob("*")
-                if p.is_file()
-            }
+            return {p: p.read_bytes() for p in (self.repo / ".git").rglob("*") if p.is_file()}
 
         before = git_state()
         self.assertEqual(changed, self.snapshot())
@@ -138,12 +139,8 @@ class SnapshotTests(GitTestCase):
         self.assertEqual(linked, self.snapshot())
 
     def assert_rejected(self, cwd):
-        result = subprocess.run(
-            [sys.executable, SCRIPT],
-            cwd=cwd,
-            env=self.env,
-            capture_output=True,
-            check=False,
+        result = subprocess.run(  # noqa: S603 - runs local snapshot script under current Python
+            [sys.executable, SCRIPT], cwd=cwd, env=self.env, capture_output=True, check=False
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b"")
