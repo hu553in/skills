@@ -127,8 +127,10 @@ For each reviewer in the same checkout, use a fresh request. Set `R` to the abso
 1. Read each new user message with `t3_thread_read`. Run `python3 "$R" request TASK BASE SCOPE` with
    the original message ID, Git base and review scope. Append `--amend ID` for each requirement
    change and `--keep ID` for each message that leaves requirements intact. For staged delivery or
-   commit readiness, repeat `--index=PATH` for every intended change from the base, including
-   deletions. Use literal repo-relative paths. Link the returned directory `DIR` in the trail or T3.
+   commit readiness, repeat `--index=PATH` for each path that should differ from `BASE`, including
+   deletions. Use `HEAD` as `BASE` for the next commit. For the whole PR, use the merge base and
+   include changes already committed on the branch. Use literal repo-relative paths. Link the
+   returned directory `DIR` in the trail or T3.
 2. Give the reviewer both paths. Have them run `python3 "$R" before DIR` and
    `python3 "$R" after DIR` around their review. Allow only these evidence writes outside the repo.
    Request the filled JSON from `after` as the entire reply. Include coverage, gaps, objections with
